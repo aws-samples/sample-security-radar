@@ -72,28 +72,28 @@ FOLLOWUP_HOSTS: dict[str, frozenset[str]] = {
 
 HEAVY_PARSERS = frozenset({"twitterapi", "rolie", "defihacklabs", "cvelist_delta"})   # several requests per run
 EMPTY_OK = frozenset({"twitterapi", "cvelist_delta"})   # an empty window is normal, not a broken page
-# Direct feed fetches that failed are retried once through firecrawl (live 2026-11-11, 3 days: anquanke 26 timeouts,
-# doonsec 10 TLS handshake timeouts, netsec 6 "Blocked", sans_isc 3 block pages parsed to 0 entries — every one of them
-# fetched fine through firecrawl). XML / HTML parsers only: rawHtml corrupts JSON (fetch.firecrawl_raw).
-FIRECRAWL_FALLBACK_PARSERS = frozenset({"feed", "feed_cst", "telegram"})
+# Direct feed fetches that failed are retried once through the egress relay in another AWS Region (fetch.relay_get;
+# 2026-11-30 replaced firecrawl). Live 2026-11-11, 3 days: anquanke 26 timeouts, doonsec 10 TLS handshake timeouts,
+# netsec 6 "Blocked", sans_isc 3 block pages parsed to 0 entries. Feed / HTML parsers (the relay returns the raw body).
+RELAY_FALLBACK_PARSERS = frozenset({"feed", "feed_cst", "telegram"})
 FALLBACK_HTTP = frozenset({403, 451, 503, *range(520, 531)})     # refusals / CDN blocks, not 404 / 410 / 429
 
 
 def _fallback_ok(source: Source, e: fetch.FetchError, st: dict[str, Any], now: datetime) -> bool:
-    """Is this direct failure worth one firecrawl retry? A 429 is respected (asking again elsewhere is evasion), a 404
+    """Is this direct failure worth one relay retry? A 429 is respected (asking again elsewhere is evasion), a 404
     is a dead URL. Bounded per source per day; the count lives in the source state."""
-    if source.via != "direct" or source.parser not in FIRECRAWL_FALLBACK_PARSERS:
+    if source.via != "direct" or source.parser not in RELAY_FALLBACK_PARSERS:
         return False
     if not (e.code in ("network_error", "parse_empty")
             or (e.code == "http_error" and (e.status in FALLBACK_HTTP or "block" in e.reason.lower()))):
         return False
     day = now.date().isoformat()
-    used = st.get("fc_fallbacks", 0) if st.get("fc_fallback_day") == day else 0
+    used = st.get("relay_fallbacks", 0) if st.get("relay_fallback_day") == day else 0
     # spaced across the day (R2.5, audit 01 #10): a blocked 15-minute source spent its 24 in the first 6 hours and had
     # no data for the other 18 — one fallback per 24 h / quota
-    last = timeutil.parse(st.get("fc_fallback_at"))
-    gap = timedelta(minutes=24 * 60 / Limits.FEED_FIRECRAWL_FALLBACKS_PER_DAY) - timedelta(minutes=Limits.CYCLE_MINUTES / 2)
-    return used < Limits.FEED_FIRECRAWL_FALLBACKS_PER_DAY and (last is None or now - last >= gap)
+    last = timeutil.parse(st.get("relay_fallback_at"))
+    gap = timedelta(minutes=24 * 60 / Limits.FEED_RELAY_FALLBACKS_PER_DAY) - timedelta(minutes=Limits.CYCLE_MINUTES / 2)
+    return used < Limits.FEED_RELAY_FALLBACKS_PER_DAY and (last is None or now - last >= gap)
 
 
 def _parsed(source: Source, resp: fetch.Response) -> list[RawItem]:
@@ -112,18 +112,18 @@ def _fetch_parse(source: Source, st: dict[str, Any], now: datetime) -> tuple[fet
         if not _fallback_ok(source, e, st, now):
             raise
         day = now.date().isoformat()
-        st["fc_fallbacks"] = (st.get("fc_fallbacks", 0) if st.get("fc_fallback_day") == day else 0) + 1
-        st["fc_fallback_day"] = day
-        st["fc_fallback_at"] = timeutil.iso(now)
+        st["relay_fallbacks"] = (st.get("relay_fallbacks", 0) if st.get("relay_fallback_day") == day else 0) + 1
+        st["relay_fallback_day"] = day
+        st["relay_fallback_at"] = timeutil.iso(now)
         try:
-            resp = fetch.Response(200, fetch.firecrawl_raw(source.url))
+            resp = fetch.relay_get(source.url)
             raws = _parsed(source, resp)
         except (fetch.FetchError, ValueError, KeyError) as e2:
-            raise fetch.FetchError(e.code, f"{e}; firecrawl fallback also failed: {str(e2)[:160]}", e.status,
+            raise fetch.FetchError(e.code, f"{e}; relay fallback also failed: {str(e2)[:160]}", e.status,
                                    source.url) from e2
-        st["degraded"] = f"direct {e.code}/{e.status}; served by firecrawl"     # visible on #/sources (not "ok")
+        st["degraded"] = f"direct {e.code}/{e.status}; served by the egress relay ({resp.via})"     # visible on #/sources (not "ok")
         return resp, raws
-    if source.parser in FIRECRAWL_FALLBACK_PARSERS:
+    if source.parser in RELAY_FALLBACK_PARSERS:
         st.pop("degraded", None)            # direct works again
     return resp, raws
 CVE_GAP_MIN = 10            # delta.json covers one ~7-min window: a longer gap between two fetchTimes lost windows
@@ -194,7 +194,7 @@ def _host(s: Source) -> str:
 
 
 def batches(source_ids: list[str]) -> list[list[str]]:
-    """Pack due sources into Collect invocations (research/17 §4, design B): one invocation per heavy or firecrawl source;
+    """Pack due sources into Collect invocations (research/17 §4, design B): one invocation per heavy or relayed source;
     light ones grouped by host (a host's sources run serially inside the batch — the per-host rate limit) and host groups
     packed up to COLLECT_BATCH. 167 sources ⇒ ~15 invocations instead of 167, i.e. ~15 Map state transitions."""
     heavy, groups = [], {}
@@ -222,7 +222,7 @@ def cadence(s: Source, st: dict[str, Any], surge: bool = False) -> float:
     f = int(st.get("consecutive_failures") or 0)
     if f >= Limits.SOURCE_BACKOFF_AFTER:
         return float(min(Limits.SOURCE_BACKOFF_MAX_MIN, s.cadence_min * 2 ** (f - Limits.SOURCE_BACKOFF_AFTER + 1)))
-    if surge and s.tier == "T1" and s.parser != "twitterapi" and s.via != "firecrawl":   # paid paths are not doubled
+    if surge and s.tier == "T1" and s.parser != "twitterapi" and s.via != "relay":   # paid / cross-Region paths are not doubled
         return float(max(Limits.CYCLE_MINUTES, s.cadence_min / 2))
     days = st.get("days") or {}
     recent = sorted(days)[-Limits.SOURCE_IDLE_DAYS:]
@@ -257,27 +257,11 @@ def due(states: dict[str, dict[str, Any]], now: datetime) -> list[str]:
     return out
 
 
-def _x_fallback(source: Source, state: dict[str, Any], now: datetime, why: fetch.FetchError) -> fetch.Response:
-    """the X data source out of key / credit / quota ⇒ firecrawl profile snapshots, marked degraded (≤5 posts per handle,
-    so a busy account can lose posts between runs). Capped per day: the firecrawl keys are a one-off pool shared with
-    the blocked-site sources (docs/research/13 §4)."""
-    day = now.date().isoformat()
-    used = state.get("x_fc_credits", 0) if state.get("x_fc_day") == day else 0
-    handles = source.handles[:Limits.X_FIRECRAWL_MAX_HANDLES]
-    planned = len(handles) * Limits.FIRECRAWL_CREDITS_X_PROFILE
-    if used + planned > Limits.X_FIRECRAWL_CREDITS_PER_DAY:
-        raise fetch.FetchError("x_firecrawl_cap", f"{why.code}/{why.status} and the fallback is paused: {used} firecrawl "
-                               f"credits used today, +{planned} would pass the {Limits.X_FIRECRAWL_CREDITS_PER_DAY} cap",
-                               why.status, why.url)
-    body = fetch.firecrawl_x_profiles(handles)
-    meta = json.loads(body)
-    state.update(x_fc_day=day, x_fc_credits=used + int(meta.get("credits") or 0),
-                 degraded=f"twitterapi {why.code}/{why.status}; served by firecrawl profile snapshots (≤5 posts/handle)")
-    if meta.get("failed_handles"):
-        state["failed_handles"] = meta["failed_handles"]
-    else:
-        state.pop("failed_handles", None)
-    return fetch.Response(200, body)
+def _x_paused(why: fetch.FetchError) -> fetch.FetchError:
+    """the X data source has no key / credit / quota: the X source pauses and says why (#/sources shows the error). The paid
+    scraping fallback that used to fill in was removed 2026-11-30 (Neo: no third-party scraping API in the radar)."""
+    return fetch.FetchError("x_paused", f"the X data source unavailable ({why.code}/{why.status}); X is paused until it has "
+                            "credit again — no fallback", why.status, why.url)
 
 
 def _body(source: Source, state: dict[str, Any], now: datetime) -> fetch.Response:
@@ -291,12 +275,12 @@ def _body(source: Source, state: dict[str, Any], now: datetime) -> fetch.Respons
         except fetch.FetchError as e:
             if not fetch.twitterapi_unavailable(e):
                 raise
-            return _x_fallback(source, state, now, e)
+            raise _x_paused(e) from e
         state.pop("degraded", None)
         state.pop("failed_handles", None)
         return fetch.Response(200, body)
-    if source.via == "firecrawl":
-        return fetch.Response(200, fetch.firecrawl_raw(source.url))
+    if source.via == "relay":        # a feed the radar's own egress cannot reach (registry.FEED_EGRESS_OVERRIDES)
+        return fetch.relay_get(source.url)
     return fetch.http_get(source.url, etag=state.get("etag"), last_modified=state.get("last_modified"),
                           post_json=source.post_json)
 

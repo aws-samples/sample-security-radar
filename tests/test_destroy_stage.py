@@ -44,7 +44,7 @@ def test_destroy_stage_runs_its_cleanup_program_and_reaches_cdk_destroy(tmp_path
     assert "command not found" not in r.stderr
     prog = (cap / "heredoc").read_text()                       # the Python went to python's stdin, with its args
     assert prog.startswith("import sys, boto3") and "delete_environment" in prog
-    assert "destroy SecurityRadar-t1 SecurityRadarMitigateDemo-t1 SecurityRadarContinuum-t1 -c stage=t1 --force" \
+    assert "destroy SecurityRadar-t1 SecurityRadarMitigateDemo-t1 SecurityRadarRelay*-t1 SecurityRadarContinuum-t1 -c stage=t1 --force" \
         in (cap / "npx").read_text()
 
 

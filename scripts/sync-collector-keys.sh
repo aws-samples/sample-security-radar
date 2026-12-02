@@ -10,7 +10,7 @@ export AWS_REGION=ap-northeast-1
 arn=$(out SecretArn)
 uv run -q python -I -c '
 import json, pathlib, re
-want = re.compile(r"\s*(?:export\s+)?(X_API_KEY|FIRECRAWL_API_KEY\w*)=(.*)")
+want = re.compile(r"\s*(?:export\s+)?(X_API_KEY)=(.*)")
 keys = {}
 for line in (pathlib.Path.home() / ".env").read_text(encoding="utf-8").splitlines():
     m = want.fullmatch(line)
@@ -22,7 +22,7 @@ for line in (pathlib.Path.home() / ".env").read_text(encoding="utf-8").splitline
     else:
         v = re.split(r"\s+#", v, maxsplit=1)[0]          # unquoted: a trailing ` # comment` is not part of the value
     keys[m.group(1)] = v                                 # the last assignment wins, as with `source`
-fc = [keys[k] for k in sorted(keys) if k.startswith("FIRECRAWL_API_KEY") and keys[k]]
-print(json.dumps({"X_API_KEY": keys.get("X_API_KEY", ""), "FIRECRAWL_API_KEYS": fc}))' \
+# no scraping-service keys since 2026-11-30 (fetch.relay_get replaced them): writing the secret drops any left over
+print(json.dumps({"X_API_KEY": keys.get("X_API_KEY", "")}))' \
   | aws secretsmanager put-secret-value --secret-id "$arn" --secret-string file:///dev/stdin --query VersionId --output text >/dev/null
 echo "collector secret updated"

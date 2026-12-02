@@ -43,6 +43,17 @@ def test_an_exemption_names_a_resource_of_its_own_stack():
     assert 'if path.startswith(f"/{s.stack_name}/"):' in src
 
 
+def test_a_stage_copy_gets_the_same_exemptions_under_its_own_stack_names():
+    """`-c stage=t1` names stacks SecurityRadarT1 / SecurityRadarRelayT1 …: the listed paths follow the suffix, and the
+    app passes it (else every stage deploy fails synth with nag=on, as the relay test stage did 2026-11-30)."""
+    import sys
+    sys.path.insert(0, str(ROOT / "infra"))
+    import nag
+    assert nag.staged("/SecurityRadarRelay/RelayFn/Resource", "T1") == "/SecurityRadarRelayT1/RelayFn/Resource"
+    assert nag.staged("/SecurityRadar/Site/Resource", "") == "/SecurityRadar/Site/Resource"
+    assert "nag.apply(stacks, suffix)" in (ROOT / "infra" / "app.py").read_text()
+
+
 def test_iam4_and_smg4_reasons_name_every_resource_they_exempt():
     """the security review (2026-11): the IAM4 reason spoke only of Lambda roles while it also exempted the API Gateway
     CloudWatch role, and SMG4 did not say which secret is what. A reason must cover what it exempts: every exempted

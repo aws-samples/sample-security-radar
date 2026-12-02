@@ -1,4 +1,4 @@
-"""R2.5: a failing source is asked less often, a server's Retry-After is honoured, and the firecrawl fallback quota is
+"""R2.5: a failing source is asked less often, a server's Retry-After is honoured, and the relay fallback quota is
 spread over the day instead of spent in the first hours."""
 from datetime import UTC, datetime, timedelta
 
@@ -51,12 +51,12 @@ def test_a_429_with_retry_after_is_stored_capped_and_a_success_clears_it(monkeyp
 
 
 def test_the_fallback_quota_is_spaced_over_the_day():
-    src = next(s for s in SOURCES if s.via == "direct" and s.parser in collect.FIRECRAWL_FALLBACK_PARSERS)
+    src = next(s for s in SOURCES if s.via == "direct" and s.parser in collect.RELAY_FALLBACK_PARSERS)
     e = fetch.FetchError("network_error", "timed out", None, src.url)
-    gap = timedelta(minutes=24 * 60 / Limits.FEED_FIRECRAWL_FALLBACKS_PER_DAY)
-    st = {"fc_fallbacks": 1, "fc_fallback_day": NOW.date().isoformat(), "fc_fallback_at": timeutil.iso(NOW - gap / 4)}
+    gap = timedelta(minutes=24 * 60 / Limits.FEED_RELAY_FALLBACKS_PER_DAY)
+    st = {"relay_fallbacks": 1, "relay_fallback_day": NOW.date().isoformat(), "relay_fallback_at": timeutil.iso(NOW - gap / 4)}
     assert not collect._fallback_ok(src, e, st, NOW)
-    assert collect._fallback_ok(src, e, {**st, "fc_fallback_at": timeutil.iso(NOW - gap)}, NOW)
+    assert collect._fallback_ok(src, e, {**st, "relay_fallback_at": timeutil.iso(NOW - gap)}, NOW)
 
 
 def test_a_backed_off_or_held_source_is_not_reported_as_overdue():

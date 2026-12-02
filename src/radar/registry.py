@@ -26,7 +26,7 @@ class Source:
     parser: str                    # key into radar.parsers.PARSERS
     url: str
     cadence_min: int
-    via: str = "direct"            # "direct" | "firecrawl" (sites that block AWS egress, see research/05)
+    via: str = "direct"            # "direct" | "relay" (sites the radar's egress cannot reach: the egress relay Lambda)
     enabled: bool = True
     always_eventful: bool = False  # structured incident/vuln databases: every entry is an event
     handles: tuple[str, ...] = field(default_factory=tuple)  # X sources only
@@ -60,12 +60,14 @@ CRYPTO_MEDIA_ORGS = frozenset({
 ONE_ADVISORY_SOURCES = frozenset({"broadcom_vmsa", "fortinet_psirt", "sonicwall_psirt", "pan_psirt"})
 
 
-# Admitted feeds whose AWS egress later stopped working: fetched through firecrawl instead (collect: via="firecrawl").
-# Each row says when and what was measured — the generated table (registry_feeds) stays as onboarding produced it.
+# Admitted feeds the radar's own egress (ap-northeast-1) cannot reach: fetched through the egress relay in another AWS
+# Region instead (collect: via="relay", fetch.relay_get). Each row says when and what was measured — the generated
+# table (registry_feeds) stays as onboarding produced it. ubuntu_usn was here (firecrawl, 2026-11-11) until the
+# 2026-11-30 probe found it answering directly from ap-northeast-1 again (200, 19,804 B, 1.3 s).
 FEED_EGRESS_OVERRIDES: dict[str, tuple[str, int, str]] = {
     # (via, cadence_min, evidence)
-    "ubuntu_usn": ("firecrawl", 60, ("2026-11-11 14:30Z: every IPv4 connect from the radar's Lambda egress times out "
-                                     "(probe Lambda, Errno 110); firecrawl returns the full RSS")),
+    "doonsec": ("relay", 60, ("2026-11-30 egress probe (Lambda in 5 Regions): TLS handshake times out from "
+                              "ap-northeast-1 and ap-southeast-1; 200 from ap-east-1, us-west-2 and eu-west-1")),
 }
 
 
@@ -164,8 +166,8 @@ SOURCES: tuple[Source, ...] = (
            "https://www.securityweek.com/feed/", 15),
     Source("anquanke", "安全客", "T2", "anquanke", None, "feed", "https://api.anquanke.com/data/v1/rss", 30),
     Source("freebuf", "FreeBuf", "T2", "freebuf", None, "feed", "https://www.freebuf.com/feed", 30,
-           via="firecrawl", enabled=False,
-           notes="405 WAF page from AWS egress AND from firecrawl (2026-10-23) — unreachable, kept for visibility"),
+           enabled=False,
+           notes="405 WAF page from AWS egress and from a third-party scraper (2026-10-23) — unreachable, kept for visibility"),
     # --- crypto media (T2) — M4 D5: the English first reports and rolling updates of CEX / DeFi incidents
     #     (2026-10-29 Binance: CoinDesk 7, The Defiant 6, The Block 2, Decrypt 2 items in one feed snapshot) ---
     Source("theblock", "The Block", "T2", "theblock", None, "feed", "https://www.theblock.co/rss.xml", 15),
@@ -207,7 +209,7 @@ SOURCES: tuple[Source, ...] = (
     # admitted by scripts/source-onboard.py — the tables live in registry_feeds (generated, one row per feed)
     *(_feed(row) for row in FEEDS),
     *(Source(*row, board="exchange") for row in EXCHANGES),
-    *(Source(*row) for row in SOCIAL),
+    *(_feed(row) for row in SOCIAL),      # the egress overrides apply here too (doonsec is a SOCIAL row)
 )
 
 if len({s.source_id for s in SOURCES}) != len(SOURCES):   # an import-time invariant; `assert` vanishes under python -O

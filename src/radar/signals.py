@@ -84,9 +84,11 @@ _AMOUNT = re.compile(
     # a dollar stablecoin is dollars (live 2026-11-16, Lighter: 「提取约 1039 万 USDC」 / 「约 1039 万 USDC 被转出」 named no
     # amount, so the first two reports opened no event and their name never reached the one that formed later)
     r"|(?<![A-Za-z0-9.,])([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|thousand|m|mn|million|b|bn|billion|万|亿)?\s*枚?\s*"
-    r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD)(?![A-Za-z0-9])"
-    # 「Bitget Loses USD 351.6 Million」 (TRM, live 2026-11-05: no amount, so the theft stayed a separate event)
-    r"|\bUSD\s?~?\s?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|thousand|m|mn|million|b|bn|billion)?\b",
+    r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD|USD1)(?![A-Za-z0-9])"   # USD1: World Liberty's dollar coin
+    # 「Bitget Loses USD 351.6 Million」 (TRM, live 2026-11-05: no amount, so the theft stayed a separate event) — but not the
+    # ticker USD1 (live 2026-12-02: 「2782.4 万枚 USD1 从 Binance 黑客钱包转回」 read as $1, and the Binance theft's loss
+    # became $1.00); 「USD1.2M」 is still $1.2M
+    r"|\bUSD(?!1(?![0-9.,]))\s?~?\s?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|thousand|m|mn|million|b|bn|billion)?\b",
     re.IGNORECASE,
 )
 _MULT = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9,

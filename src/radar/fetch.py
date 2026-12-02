@@ -1,9 +1,10 @@
-"""Network edge: direct HTTP (conditional GET), firecrawl (key rotation), the X data source. Secrets come from
-Secrets Manager in Lambda or env vars locally — never from code or argv."""
+"""Network edge: direct HTTP (conditional GET), the egress relay (another AWS Region, IAM-invoked), the X data source.
+Secrets come from Secrets Manager in Lambda or env vars locally — never from code or argv."""
 
 from __future__ import annotations
 
 import contextvars
+import http.client
 import ipaddress
 import json
 import math
@@ -58,6 +59,7 @@ class Response:
     body: str
     etag: str | None = None
     last_modified: str | None = None
+    via: str | None = None          # the relay Region that served it (relay_get); None = fetched directly
 
 
 def _on_allowlist(url: str, hosts: frozenset[str]) -> bool:
@@ -161,6 +163,11 @@ def budget_spent(e: Exception) -> bool:
     return isinstance(e, FetchError) and e.code == "source_budget"
 
 
+def _budget_left() -> float | None:
+    d = _DEADLINE.get()
+    return None if d is None else d - time.monotonic()
+
+
 def _clamped(timeout: float, url: str) -> float:
     d = _DEADLINE.get()
     if d is None:
@@ -172,7 +179,8 @@ def _clamped(timeout: float, url: str) -> float:
     return min(timeout, left)
 
 
-def urlopen(req: urllib.request.Request | str, timeout: float, allow_hosts: frozenset[str] | None = None) -> Any:
+def urlopen(req: urllib.request.Request | str, timeout: float, allow_hosts: frozenset[str] | None = None,
+            connect_timeout: float | None = None) -> Any:
     """THE one place the radar opens a URL (bandit B310 / semgrep dynamic-urllib): http(s) only — a `file:` or custom
     scheme reaching here (a feed URL, a registry typo) is refused as a network error, never opened. Every module and
     script calls this instead of urllib.request.urlopen. `allow_hosts` (a URL taken from feed content) also confines
@@ -182,13 +190,64 @@ def urlopen(req: urllib.request.Request | str, timeout: float, allow_hosts: froz
     if scheme not in ("https", "http"):
         raise urllib.error.URLError(f"refusing {scheme or 'relative'!r} URL (http/https only)")
     redirect = _GuardedRedirect(allow_hosts) if allow_hosts is not None else _SafeRedirect()
-    return _open(req, timeout=_clamped(timeout, url), redirect=redirect)
+    left = _clamped(timeout, url)
+    return _open(req, timeout=left, redirect=redirect,
+                 connect_timeout=min(connect_timeout, left) if connect_timeout is not None else None)
 
 
-def _open(req: urllib.request.Request | str, timeout: float, redirect: urllib.request.HTTPRedirectHandler) -> Any:
+class _FastConnect:
+    """TCP connect + TLS handshake under their own (short) timeout, then the socket gets the caller's timeout for the
+    reads. http.client uses one timeout for all three; a black-holed connection then held a whole HTTP_TIMEOUT_S."""
+    connect_timeout: float | None = None
+
+    def connect(self) -> None:
+        read, short = self.timeout, self.connect_timeout     # type: ignore[attr-defined]
+        if short is not None and (read is None or short < read):
+            self.timeout = short                             # type: ignore[attr-defined]
+        try:
+            super().connect()                                # type: ignore[misc]
+        finally:
+            self.timeout = read                              # type: ignore[attr-defined]
+        if self.sock is not None:                            # type: ignore[attr-defined]
+            self.sock.settimeout(read)                       # type: ignore[attr-defined]
+
+
+class _FastHTTPConnection(_FastConnect, http.client.HTTPConnection):
+    pass
+
+
+class _FastHTTPSConnection(_FastConnect, http.client.HTTPSConnection):
+    pass
+
+
+def _conn_class(base: type, connect_timeout: float | None) -> type:
+    return type(base.__name__, (base,), {"connect_timeout": connect_timeout})
+
+
+class _FastHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, connect_timeout: float | None) -> None:
+        super().__init__()
+        self._cls = _conn_class(_FastHTTPConnection, connect_timeout)
+
+    def http_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(self._cls, req)
+
+
+class _FastHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, connect_timeout: float | None) -> None:
+        super().__init__()
+        self._cls = _conn_class(_FastHTTPSConnection, connect_timeout)
+
+    def https_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(self._cls, req, context=self._context)    # type: ignore[attr-defined]
+
+
+def _open(req: urllib.request.Request | str, timeout: float, redirect: urllib.request.HTTPRedirectHandler,
+          connect_timeout: float | None = None) -> Any:
     """The socket seam (tests replace this one function). Every open carries a redirect policy — there is no path to
-    urllib's follow-anything default."""
-    return urllib.request.build_opener(redirect).open(req, timeout=timeout)  # nosec B310 # nosemgrep — scheme checked in urlopen
+    urllib's follow-anything default. `connect_timeout`: connect + TLS handshake only (_FastConnect)."""
+    return urllib.request.build_opener(redirect, _FastHTTPHandler(connect_timeout), _FastHTTPSHandler(connect_timeout)).open(  # nosec B310 # nosemgrep — scheme checked in urlopen
+        req, timeout=timeout)
 
 
 def _gunzip(raw: bytes, status: int, url: str) -> bytes:
@@ -212,9 +271,33 @@ def _gunzip(raw: bytes, status: int, url: str) -> bytes:
     return bytes(out)
 
 
+def _open_retrying(req: urllib.request.Request, allow_hosts: frozenset[str] | None,
+                   retry_connect_timeout: float | None = None) -> Any:
+    """1st attempt: connect + TLS within HTTP_CONNECT_TIMEOUT_S. A connect-phase network failure (a socket error under
+    URLError: connect, handshake, the status line) is tried once more on a fresh connection with the full timeouts —
+    12-01 probe: a stalled connect never recovers, the next one usually answers at once. An HTTP status (HTTPError), a
+    refused redirect (FetchError), a refused scheme and a body read are never retried here. `retry_connect_timeout`:
+    the 2nd try's connect + TLS timeout (None = the full one) — a relay passes the short one: in a chain of Regions,
+    handing over fast beats waiting (12-01 probe: 311 of 318 successes came within 2 short attempts)."""
+    t0 = time.monotonic()
+    try:
+        return urlopen(req, timeout=Limits.HTTP_TIMEOUT_S, allow_hosts=allow_hosts,
+                       connect_timeout=Limits.HTTP_CONNECT_TIMEOUT_S)
+    except urllib.error.HTTPError:
+        raise
+    except urllib.error.URLError as first:
+        left = _budget_left()
+        in_connect = time.monotonic() - t0 <= Limits.HTTP_CONNECT_WINDOW_S   # later = the host answered, just slowly
+        if not isinstance(first.reason, OSError) or not in_connect or (
+                left is not None and left < Limits.SOURCE_BUDGET_MIN_CALL_S):
+            raise
+        return urlopen(req, timeout=Limits.HTTP_TIMEOUT_S, allow_hosts=allow_hosts,   # 2nd try: fresh connection
+                       connect_timeout=retry_connect_timeout)
+
+
 def http_get(url: str, headers: dict[str, str] | None = None, etag: str | None = None,
              last_modified: str | None = None, allow_hosts: frozenset[str] | None = None,
-             post_json: str | None = None) -> Response:
+             post_json: str | None = None, retry_connect_timeout: float | None = None) -> Response:
     """`allow_hosts`: the URL came from feed content (collect.FOLLOWUP_HOSTS) — https on those hosts only, redirects
     included; anything else is refused before a request is made. `post_json`: the registry's body for an API that
     answers only to POST (registry.Source.post_json) — no conditional headers then (a POST is not cacheable)."""
@@ -231,7 +314,7 @@ def http_get(url: str, headers: dict[str, str] | None = None, etag: str | None =
     req = urllib.request.Request(url, headers=h, data=post_json.encode() if post_json is not None else None,  # noqa: S310 — fetch.urlopen refuses non-http(s) schemes
                                  method="POST" if post_json is not None else "GET")
     try:
-        with urlopen(req, timeout=Limits.HTTP_TIMEOUT_S, allow_hosts=allow_hosts) as r:
+        with _open_retrying(req, allow_hosts, retry_connect_timeout) as r:
             raw = r.read(Limits.HTTP_MAX_BYTES + 1)
             if len(raw) > Limits.HTTP_MAX_BYTES:
                 raise FetchError("too_large", f"body exceeds {Limits.HTTP_MAX_BYTES} bytes", r.status, url)
@@ -270,70 +353,70 @@ def secrets() -> dict[str, Any]:
     if arn:
         import boto3  # Lambda runtime provides boto3; keep import off the local hot path
         return json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=arn)["SecretString"])
-    fc = [os.environ[k] for k in sorted(os.environ) if k.startswith("FIRECRAWL_API_KEY") and os.environ[k]]
-    return {"X_API_KEY": os.environ.get("X_API_KEY", ""), "FIRECRAWL_API_KEYS": fc}
+    return {"X_API_KEY": os.environ.get("X_API_KEY", "")}
 
 
-def _firecrawl_scrape(url: str, formats: list[str], timeout: float = 60) -> dict[str, Any]:
-    """One firecrawl /v2/scrape → its `data`; keys rotate on auth / credit / rate errors (same policy as the local fc.py).
-    A target that answered with an error page (firecrawl succeeded, the site refused) is an error, not content."""
-    keys_ = list(secrets().get("FIRECRAWL_API_KEYS") or [])
-    if not keys_:
-        raise FetchError("no_credentials", "FIRECRAWL_API_KEYS not configured", None, url)
-    body = json.dumps({"url": url, "formats": formats, "maxAge": 0}).encode()
+# A relay answer that says "this Region could not reach the site" — the next relay may. Anything else (the site answered
+# with an HTTP error, the relay refused the host, the body is too large) would be the same from every Region: stop.
+_RELAY_NEXT = frozenset({"network_error", "source_budget", "relay_timeout", "relay_error"})
+
+
+def relay_get(url: str) -> Response:
+    """A feed fetched through the egress relays — Lambdas in other AWS Regions (env EGRESS_RELAY_ARNS, comma-separated,
+    in the order to try; infra/relay_names.py), invoked through IAM, for sites the radar's own egress cannot reach.
+    Replaces the scraping service (Neo 2026-11-30: AWS only). Each relay fetches only hosts of registered sources
+    (radar.relay). A relay that could not reach the site hands over to the next one, all inside the source's budget:
+    the invoke's read timeout and the relay's own fetch budget are both cut to what is left."""
+    arns = [a for a in os.environ.get("EGRESS_RELAY_ARNS", "").split(",") if a.strip()]
+    if not arns:
+        raise FetchError("no_relay", "EGRESS_RELAY_ARNS not configured", None, url)
     last: FetchError | None = None
-    for k in keys_:
-        req = urllib.request.Request("https://api.firecrawl.dev/v2/scrape", data=body, method="POST",
-                                     headers={"Authorization": f"Bearer {k}", "Content-Type": "application/json"})
+    for i, arn in enumerate(arns):
+        left = _budget_left()
+        # every Region still to try keeps a turn, but never one too short to succeed (then the later ones get less)
+        share = None if left is None else max(left / (len(arns) - i), min(left, Limits.RELAY_MIN_SHARE_S))
         try:
-            with urlopen(req, timeout=timeout, allow_hosts=frozenset()) as r:   # Bearer key: never follow a redirect
-                raw = r.read(Limits.HTTP_MAX_BYTES + 1)
-            if len(raw) > Limits.HTTP_MAX_BYTES:    # a scrape is one page; a runaway answer must not OOM the Lambda
-                raise FetchError("too_large", "firecrawl response exceeds the cap", None, url)
-            data = json.loads(raw).get("data") or {}
-        except urllib.error.HTTPError as e:
-            last = FetchError("firecrawl_error", e.reason or "error", e.code, url)
-            if e.code not in (401, 402, 429):
-                raise last from e
-            continue
-        upstream = (data.get("metadata") or {}).get("statusCode")
-        if upstream and upstream >= 400:  # e.g. a WAF 405 page
-            raise FetchError("upstream_blocked", "target returned an error page via firecrawl", upstream, url)
-        return data
-    raise last or FetchError("firecrawl_error", "all keys exhausted", None, url)
+            return _relay_invoke(arn.strip(), url, share)
+        except FetchError as e:
+            last = e
+            if e.code not in _RELAY_NEXT:
+                raise
+            left = _budget_left()
+            if left is not None and left < Limits.SOURCE_BUDGET_MIN_CALL_S:
+                raise
+    raise last or FetchError("no_relay", "no relay was tried", None, url)   # arns is non-empty: `last` is set here
 
 
-def firecrawl_raw(url: str) -> str:
-    """rawHtml through firecrawl for sites that block AWS egress. NOT for JSON APIs: rawHtml corrupts JSON
-    whose strings contain markup (research/05: GHSA truncated at the first HTML payload)."""
-    return _firecrawl_scrape(url, ["rawHtml"]).get("rawHtml") or ""
+def _relay_invoke(arn: str, url: str, share: float | None = None) -> Response:
+    import base64
+
+    import boto3  # Lambda runtime provides boto3; keep the import off the local hot path
+    from botocore.config import Config
+    region = arn.split(":")[3]
+    # inside the source's time budget like any direct fetch (source_budget: a direct timeout and its fallback share it)
+    timeout = _clamped(Limits.RELAY_TIMEOUT_S if share is None else min(Limits.RELAY_TIMEOUT_S, share), url)
+    # connect + read together stay inside the slice (12-02 test stage: connect on top of read let three failing relays
+    # take 80.8 s of a 60 s budget)
+    connect = min(Limits.RELAY_INVOKE_CONNECT_S, timeout / 4)
+    cfg = Config(connect_timeout=connect, read_timeout=max(1.0, timeout - connect), retries={"max_attempts": 1})
+    budget_s = max(0.0, timeout - connect - Limits.RELAY_ANSWER_MARGIN_S)   # the relay's fetch ends before our read timeout
+    try:
+        r = boto3.client("lambda", region_name=region, config=cfg).invoke(
+            FunctionName=arn, Payload=json.dumps({"url": url, "budget_s": round(budget_s, 1)}).encode())
+        out = json.loads(r["Payload"].read() or b"{}")
+    except Exception as e:
+        raise FetchError("relay_error", f"relay {region} invoke failed: {type(e).__name__}", None, url) from e
+    if r.get("FunctionError") or out.get("error"):
+        raise FetchError(str(out.get("error") or "relay_error"),
+                         f"relay {region}: " + str(out.get("message") or r.get("FunctionError"))[:200], out.get("status"), url)
+    return Response(int(out.get("status") or 200), base64.b64decode(out.get("body_b64") or "").decode("utf-8", "replace"),
+                    via=region)
 
 
 def twitterapi_unavailable(e: FetchError) -> bool:
-    """the X data source has no key / no credit / no quota left (429 after the retries) — the X fallback's trigger. Any other
-    failure (5xx, a parse error) is twitterapi being broken: reported as usual, never paid for with firecrawl credits."""
+    """the X data source has no key / no credit / no quota left (429 after the retries): the X source pauses and says so
+    (collect._x_paused) — there is no paid scraping fallback (removed 2026-11-30). Other failures are reported as usual."""
     return e.code == "no_credentials" or e.status in (401, 402, 429)
-
-
-def firecrawl_x_profiles(handles: tuple[str, ...]) -> str:
-    """Profile snapshots x.com/<handle> (≤5 latest posts each) scraped concurrently. One handle failing is listed in
-    failed_handles; all failing raises. Body: {"profiles": {handle: markdown}, "failed_handles", "credits", "via"}."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    def one(h: str) -> tuple[str, str | None, int]:
-        try:
-            d = _firecrawl_scrape(f"https://x.com/{h}", ["markdown"], timeout=Limits.X_FIRECRAWL_TIMEOUT_S)
-        except FetchError:
-            return h, None, 0
-        return h, d.get("markdown") or "", int((d.get("metadata") or {}).get("creditsUsed") or Limits.FIRECRAWL_CREDITS_X_PROFILE)
-
-    with ThreadPoolExecutor(Limits.X_FIRECRAWL_CONCURRENCY) as pool:
-        got = list(pool.map(one, handles))
-    profiles = {h: md for h, md, _ in got if md is not None}
-    if not profiles:
-        raise FetchError("firecrawl_x_failed", f"all {len(handles)} profile snapshots failed", None, "https://x.com/")
-    return json.dumps({"profiles": profiles, "failed_handles": [h for h, md, _ in got if md is None],
-                       "credits": sum(c for _, _, c in got), "via": "firecrawl"})
 
 
 def twitterapi_search(handles: tuple[str, ...], cadence_min: int, max_pages: int = 2,

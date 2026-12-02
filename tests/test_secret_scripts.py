@@ -137,8 +137,8 @@ def test_sync_collector_keys_reads_only_the_collector_keys(tmp_path):
     cap = run(tmp_path, "sync-collector-keys.sh",
               "export AWS_PROFILE=wrong-account\nFOO_TOKEN=FAKE-UNRELATED-10\nexport X_API_KEY=FAKE-TW-7\n"
               "FIRECRAWL_API_KEY_2=\"FAKE-FC-9\"\nexport FIRECRAWL_API_KEY=FAKE-FC-8\nFIRECRAWL_API_KEY_3=\n")
-    assert json.loads((cap / "secret-0").read_text()) == {"X_API_KEY": "FAKE-TW-7",
-                                                         "FIRECRAWL_API_KEYS": ["FAKE-FC-8", "FAKE-FC-9"]}
+    # scraping-service keys in ~/.env are ignored since 2026-11-30: the written secret holds the X key only
+    assert json.loads((cap / "secret-0").read_text()) == {"X_API_KEY": "FAKE-TW-7"}
     aws_env = dict(line.split("=", 1) for line in (cap / "aws-env").read_text().splitlines() if "=" in line)
     assert aws_env["AWS_PROFILE"] == "stub-profile"                              # ~/.env cannot redirect the write
     assert not {"FOO_TOKEN", "X_API_KEY", "FIRECRAWL_API_KEY"} & set(aws_env)

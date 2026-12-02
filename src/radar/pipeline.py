@@ -511,6 +511,13 @@ def _different_stories(a: Event | None, b: Event | None, item_cves: set[str]) ->
     # entries, each naming CVE-2013-2729 beside a later Acrobat CVE, merged seven KEV events from 2013 to 2023.
     if a.cves and b.cves and not set(a.cves) & set(b.cves) and _years_apart(a.cves, b.cves) >= Limits.MERGE_MAX_CVE_YEARS:
         return True
+    # … nor across the time of the evidence: two stories first reported half a year apart are two stories, whatever one
+    # bulletin lists. Live 2026-12-01: Ubuntu's USN-9303-1 (Git) named CVE-2024-52005 and CVE-2026-111760 and merged a
+    # cluster of 20 ALAS2023 bulletins from 2025-06 (backfilled on the feed's first run) with the 11-10 Git RCE event;
+    # the survivor's first report read 2025-06-11, it held 18 CVEs, and the merge made it P0 — a team-channel notice.
+    fa, fb = timeutil.parse(a.first_seen), timeutil.parse(b.first_seen)
+    if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS:
+        return True
     return _other_victims(a, b)
 
 
@@ -542,6 +549,27 @@ def _other_victims(a: Event | None, b: Event | None) -> bool:
     if not a or not b or a.domain != "web3" or b.domain != "web3" or not a.entities or not b.entities:
         return False
     return not _same_victim(a.entities, b.entities)
+
+
+def headline_victims(items: list[Item]) -> list[str]:
+    """An event's victims: its reports' structured ones; with none, the exchange that names at least half of its eventful
+    web3 reports' headlines (≥ Limits.HEADLINE_VICTIM_MIN_REPORTS of them). Live 2026-12-01: the 11-20 Binance theft,
+    built from news only, had no named victim, so find_events rule (a) — "an event with a named victim is found by name
+    only through that name" — never applied, and a single shared body word pulled in an HTX OTC refund (tok:otc), an
+    Unlock DAO attack (tok:wallets) and "Trump-linked token holders lost $5.6B" (tok:wlfi): the Unlock report made the
+    event "confirmed", P1 → P0, and it reached the team channel 11 days after the theft. One headline is not enough —
+    「…hacker deposits funds to Binance」 names a destination, not a victim (that variant merged UXLINK into Drift)."""
+    named = sorted({i.entity for i in items if i.entity})
+    if named:
+        return named
+    web3 = [i for i in items if i.domain == "web3" and i.eventful and not is_digest(i)]
+    counts: dict[str, int] = {}
+    for i in web3:
+        for x in keys.entity_tokens(i.title) & EXCHANGE_NAMES:
+            counts[x] = counts.get(x, 0) + 1
+    need = max(Limits.HEADLINE_VICTIM_MIN_REPORTS, (len(web3) + 1) // 2)
+    top = [x for x, c in counts.items() if c >= need]
+    return top if len(top) == 1 else []
 
 
 def _names_event(token: str, ev: Event) -> bool:
@@ -1163,7 +1191,7 @@ def recompute(ev: Event, items: list[Item], now: datetime, title_pairs: set[tupl
     ev.cves = _own_cves(items)
     if ev.domain == "vuln" and not ev.cves and items and all(is_list_announcement(i) for i in items):
         ev.severity = "P2"   # R9.6: a catalog announcement naming no CVE is no single vulnerability (is_list_announcement)
-    ev.entities = sorted({i.entity for i in items if i.entity})
+    ev.entities = headline_victims(items)
     ev.tx = list(tx.values())
     ev.chains = sorted({c for i in items for c in (i.extra.get("chains") or [])} | {t["chain"] for t in ev.tx})
     return ev
@@ -1189,6 +1217,18 @@ def _timeline_diff(before: Event | None, after: Event, at: str, item_id: str | N
     return out
 
 
+def stale_on_arrival(item: Item) -> bool:
+    """Already old when the radar first saw it: published more than Limits.STALE_ON_ARRIVAL_DAYS before its first
+    capture — an archive that a feed handed over once (a feed added before incremental collection, a parser without it:
+    the KEV catalog's 443 entries older than a year on 10-23, ALAS2023's 549 on 11-10). It may attach as context through
+    its hard keys; it opens no event and proves no merge. Live 2026-12-01: 20 ALAS2023 bulletins of 2025-06, clustered on
+    arrival, were merged with the 11-10 Git RCE event and the survivor reached the team channel as a P0 first reported
+    2025-06-11. MSRC revisions keep their original date but stay inside the threshold (≤ 90 days on 12-02's scan)."""
+    pub = timeutil.parse(item.published_at)
+    first = timeutil.parse(item.extra.get("first_fetched_at") or item.fetched_at)
+    return bool(pub and first) and (first - pub).days > Limits.STALE_ON_ARRIVAL_DAYS
+
+
 def ingest(raws: list[RawItem], store: Store, fetched_at: datetime, now: datetime | None = None) -> IngestResult:
     """Idempotent: re-ingesting identical raw items changes nothing (same ids, same content hash)."""
     now = now or fetched_at
@@ -1211,6 +1251,9 @@ def ingest(raws: list[RawItem], store: Store, fetched_at: datetime, now: datetim
         item.extra["amount_history"] = hist
         # a revision refreshes fetched_at; "first captured" (_title) must survive it
         item.extra["first_fetched_at"] = (prev.extra.get("first_fetched_at") or prev.fetched_at) if prev else item.fetched_at
+        if stale_on_arrival(item):          # an archive entry: context, never an event of its own (stale_on_arrival)
+            item.eventful = False
+            item.extra["stale_on_arrival"] = True
         if prev:
             item.extra["revised_at"] = at
             if prev.extra.get("event_pin"):
@@ -1231,6 +1274,10 @@ def attach(item: Item, store: Store, at: str, now: datetime, res: IngestResult) 
     Shared by ingest and scripts/recluster_web3.py (a repair replays stored items through exactly this)."""
     # a report an operator moved (radar.moves) stays where it was put: a revision or a replay does not re-ask the rules
     pin = item.extra.get("event_pin")
+    # an archive entry (stale_on_arrival) stays on its own: attached, its CVEs and date would rewrite a current event's
+    # first report and CVE list (the 12-01 Git event: first report 2025-06-11, 18 CVEs, through 20 ALAS bulletins)
+    if not pin and item.extra.get("stale_on_arrival"):
+        return
     eid, merge_ids = (pin, []) if pin else find_events(item, store)
     if eid is None and not item.eventful:
         return

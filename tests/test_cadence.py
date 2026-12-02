@@ -7,7 +7,7 @@ from radar.limits import Limits
 from radar.registry import SOURCES
 
 NOW = datetime(2026, 11, 15, 12, tzinfo=UTC)
-T1 = next(s for s in SOURCES if s.enabled and s.tier == "T1" and s.parser != "twitterapi" and s.via != "firecrawl"
+T1 = next(s for s in SOURCES if s.enabled and s.tier == "T1" and s.parser != "twitterapi" and s.via != "relay"
           and s.cadence_min >= 20)
 X = next(s for s in SOURCES if s.parser == "twitterapi")
 

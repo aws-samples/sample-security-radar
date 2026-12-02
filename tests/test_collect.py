@@ -61,25 +61,10 @@ def test_runs_window_drops_entries_older_than_a_day(monkeypatch):
 def test_empty_parse_of_a_200_is_a_failure_not_silence(monkeypatch):
     """Regression (live 2026-10-23): FreeBuf served a WAF page; 0 items was reported as ok."""
     monkeypatch.setattr(fetch, "http_get", lambda *a, **k: fetch.Response(200, "<html>blocked</html>"))
-    monkeypatch.setattr(fetch, "firecrawl_raw", lambda url: "<html>blocked too</html>")   # the fallback is blocked too
+    monkeypatch.setattr(fetch, "relay_get", lambda url: fetch.Response(200, "<html>blocked too</html>"))   # relay too
     raws, st = collect.collect(BY_ID["bleepingcomputer"], {}, NOW)
     assert raws == [] and st["consecutive_failures"] == 1 and "parse_empty" in st["last_error"]
-    assert "firecrawl fallback also failed" in st["last_error"]
-
-
-def test_firecrawl_upstream_error_page_is_an_error(monkeypatch):
-    import io
-    import json as _json
-    monkeypatch.setattr(fetch, "secrets", lambda: {"FIRECRAWL_API_KEYS": ["k"]})
-    body = _json.dumps({"data": {"rawHtml": "<html>405</html>", "metadata": {"statusCode": 405}}}).encode()
-    class R(io.BytesIO):
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-    monkeypatch.setattr(fetch, "_open", lambda *a, **k: R(body))
-    import pytest
-    with pytest.raises(fetch.FetchError) as e:
-        fetch.firecrawl_raw("https://www.freebuf.com/feed")
-    assert e.value.code == "upstream_blocked" and e.value.status == 405
+    assert "relay fallback also failed" in st["last_error"]
 
 
 def test_twitterapi_429_backs_off_then_succeeds(monkeypatch):
@@ -108,7 +93,7 @@ def test_urlopen_refuses_every_scheme_but_http_and_https():
             fetch.urlopen(bad, timeout=1)
 
 
-# ---- firecrawl fallback for direct feeds (live 2026-11-11: anquanke 26 timeouts / 3 days, netsec "Blocked", …)
+# ---- egress-relay fallback for direct feeds (live 2026-11-11: anquanke 26 timeouts / 3 days, netsec "Blocked", …)
 
 RSS = ("<?xml version='1.0'?><rss><channel><item><title>Fresh advisory CVE-2026-1234</title>"
        "<link>https://e.example/a</link><pubDate>Tue, 10 Nov 2026 10:00:00 GMT</pubDate></item></channel></rss>")
@@ -120,17 +105,17 @@ def _boom(code, status=None, msg="x"):
     return f
 
 
-def test_a_timed_out_feed_is_served_by_firecrawl_and_marked_degraded(monkeypatch):
+def test_a_timed_out_feed_is_served_by_the_relay_and_marked_degraded(monkeypatch):
     monkeypatch.setattr(fetch, "http_get", _boom("network_error", None, "[Errno 110] Connection timed out"))
-    monkeypatch.setattr(fetch, "firecrawl_raw", lambda url: RSS)
+    monkeypatch.setattr(fetch, "relay_get", lambda url: fetch.Response(200, RSS))
     raws, st = collect.collect(BY_ID["bleepingcomputer"], {}, NOW)
     assert len(raws) == 1 and st["consecutive_failures"] == 0
-    assert st["degraded"].startswith("direct network_error") and st["fc_fallbacks"] == 1
+    assert st["degraded"].startswith("direct network_error") and st["relay_fallbacks"] == 1
 
 
 def test_a_rate_limited_or_missing_feed_is_not_retried_elsewhere(monkeypatch):
     called = []
-    monkeypatch.setattr(fetch, "firecrawl_raw", lambda url: called.append(url) or RSS)
+    monkeypatch.setattr(fetch, "relay_get", lambda url: called.append(url) or fetch.Response(200, RSS))
     for code, status in (("http_error", 429), ("http_error", 404)):
         monkeypatch.setattr(fetch, "http_get", _boom(code, status))
         raws, st = collect.collect(BY_ID["bleepingcomputer"], {}, NOW)
@@ -140,7 +125,7 @@ def test_a_rate_limited_or_missing_feed_is_not_retried_elsewhere(monkeypatch):
 
 def test_a_blocked_feed_is_retried_but_a_json_api_never_is(monkeypatch):
     called = []
-    monkeypatch.setattr(fetch, "firecrawl_raw", lambda url: called.append(url) or RSS)
+    monkeypatch.setattr(fetch, "relay_get", lambda url: called.append(url) or fetch.Response(200, RSS))
     monkeypatch.setattr(fetch, "http_get", _boom("http_error", 403, "Blocked"))
     raws, _ = collect.collect(BY_ID["bleepingcomputer"], {}, NOW)
     assert len(raws) == 1 and len(called) == 1
@@ -151,13 +136,13 @@ def test_a_blocked_feed_is_retried_but_a_json_api_never_is(monkeypatch):
 
 def test_fallbacks_stop_at_the_daily_cap_and_a_direct_success_clears_degraded(monkeypatch):
     from radar.limits import Limits
-    monkeypatch.setattr(fetch, "firecrawl_raw", lambda url: RSS)
+    monkeypatch.setattr(fetch, "relay_get", lambda url: fetch.Response(200, RSS))
     monkeypatch.setattr(fetch, "http_get", _boom("network_error"))
-    full = {"fc_fallback_day": NOW.date().isoformat(), "fc_fallbacks": Limits.FEED_FIRECRAWL_FALLBACKS_PER_DAY}
+    full = {"relay_fallback_day": NOW.date().isoformat(), "relay_fallbacks": Limits.FEED_RELAY_FALLBACKS_PER_DAY}
     raws, st = collect.collect(BY_ID["bleepingcomputer"], full, NOW)
     assert raws == [] and st["consecutive_failures"] == 1
     monkeypatch.setattr(fetch, "http_get", lambda *a, **k: fetch.Response(200, RSS))
-    raws, st = collect.collect(BY_ID["bleepingcomputer"], {"degraded": "direct network_error/None; served by firecrawl"}, NOW)
+    raws, st = collect.collect(BY_ID["bleepingcomputer"], {"degraded": "direct network_error/None; served by the egress relay"}, NOW)
     assert len(raws) == 1 and "degraded" not in st
 
 

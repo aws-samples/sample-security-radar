@@ -38,6 +38,7 @@ class Limits:
     CVE_LIST_EVENT_CVSS = 9.0       # a CVE List entry opens an event only when critical (else it is context)
     # --- incremental collection (collect.incremental) ---
     SEEN_CAP = 3000                 # older entries remembered per source beyond its current response (≈ 45 B each)
+    STALE_ON_ARRIVAL_DAYS = 90       # first captured this long after its publication ⇒ context only (pipeline.stale_on_arrival)
     FIRST_RUN_DAYS = 3              # a newly added feed hands over only its last 3 days, not its archive
     POC_RETRIES = 3                 # runs a DeFiHackLabs entry waits for its unreadable .sol before going without it
     # --- clustering ---
@@ -80,6 +81,13 @@ class Limits:
 
     # --- collection ---
     HTTP_TIMEOUT_S = 25
+    # 12-01 five-Region egress probe (24 h, doonsec): a failing connection to a cross-border host stalls in TCP connect
+    # (196 of 255 failures) and never recovers; a good one connects + handshakes in < 1 s. So the first attempt gets
+    # this for connect + TLS (the body read keeps HTTP_TIMEOUT_S), and a connect-phase failure is tried once more with
+    # the full timeouts (a slow-but-working host loses ≤ 2 × this, nothing else)
+    HTTP_CONNECT_TIMEOUT_S = 5
+    HTTP_CONNECT_WINDOW_S = 11       # a 1st-attempt failure later than this is a slow answer, not a stalled connect
+                                     # (≤ 2 A records × HTTP_CONNECT_TIMEOUT_S + 1 s) — never retried
     SEARCH_URL_READS_PER_RUN = 400   # R3.5: items read per publish for search rows' source URLs (new rows only, once each)
     SOURCE_BUDGET_S = 60             # R2.5: wall time of every request one source makes in a run (direct + fallback +
                                      # follow-ups); live max 86 s (ex_bit2me 11-13) of the 150 s batch deadline
@@ -130,13 +138,6 @@ class Limits:
     TWITTERAPI_MIN_INTERVAL_S = 5.5  # never-topped-up key: 1 request / 5 s
     TWITTERAPI_RETRIES = 2
     X_WINDOW_MAX_H = 24              # R2.4: an X search reaches back to the last success, at most this far
-    # X fallback through firecrawl profile snapshots (docs/research/13): 30 credits per handle, from a one-off key pool
-    # shared with the blocked-site sources — a cap per day so a long twitterapi outage cannot drain it (≈ 5 full runs)
-    X_FIRECRAWL_MAX_HANDLES = 20
-    X_FIRECRAWL_CONCURRENCY = 4      # 20 profiles × 5–15 s serially would outlive the 180 s collect Lambda
-    X_FIRECRAWL_TIMEOUT_S = 45
-    FIRECRAWL_CREDITS_X_PROFILE = 30
-    X_FIRECRAWL_CREDITS_PER_DAY = 3_000
     OWN_NAME_BONUS = 4              # once per event: the report names the event's own victim (pipeline._names_event)
     REMOVED_EVENTS_MAX = 2000       # radar.removals ledgers (~80 B a row): what publish must still prune from the site
     # radar.anomaly — an event that changes shape in one cycle (live 2026-11-12: 2 → 703 reports, web3 into vuln)
@@ -147,6 +148,8 @@ class Limits:
     ANOMALY_LOSS_RATIO = 10         # headline loss ×10 either way
     ANOMALY_SHOW_HOURS = 48         # how long a row stays on #/ops
     ANOMALY_MAX = 200               # ledger rows (~300 B each)
+    HEADLINE_VICTIM_MIN_REPORTS = 3  # an event's headlines must name its exchange this often to make it the victim
+    MERGE_MAX_FIRST_GAP_DAYS = 180   # two events first reported further apart are never merged by one report
     GENERIC_NAME_EVENTS = 3         # a name key held by this many events names none of them (pipeline.find_events)
     ADVISORY_MAX_CVES = 12          # an advisory source's entry lists ≤ this many CVEs to key them all (registry.ONE_ADVISORY_SOURCES)
     DOMINANT_MIN_MENTIONS = 3       # a report naming > 3 CVEs still keys the one it is about: ≥ this many mentions …
@@ -163,7 +166,13 @@ class Limits:
     SOURCE_BACKOFF_AFTER = 3         # R2.5: from the 3rd failure in a row the cadence doubles per failure …
     SOURCE_BACKOFF_MAX_MIN = 360     # … up to 6 h; a success resets it (consecutive_failures = 0)
     RETRY_AFTER_MAX_S = 6 * 3600     # a server's Retry-After is honoured up to 6 h (a longer one is not taken as given)
-    FEED_FIRECRAWL_FALLBACKS_PER_DAY = 24   # per source: a direct feed fetch that failed is retried through firecrawl
+    FEED_RELAY_FALLBACKS_PER_DAY = 24     # relay retries per source per day, spaced across the day (collect._fallback_ok)
+    RELAY_TIMEOUT_S = 35             # one relay invoke (the relay answers within its 30 s Lambda timeout: RELAY_FETCH_BUDGET_S)
+    RELAY_FETCH_BUDGET_S = 24        # the relay's whole fetch (connect + TLS + body), below the 30 s Lambda timeout
+    RELAY_INVOKE_CONNECT_S = 2       # connect to the Lambda API (same AWS backbone; a cold client is ~0.3 s)
+    RELAY_MIN_SHARE_S = 8            # a relay's slice of the source budget is never below this (a 1 s fetch + invoke)
+    RELAY_ANSWER_MARGIN_S = 2        # the handler answers relay_timeout this long before Lambda would kill it
+    RELAY_MAX_BYTES = 4_000_000      # relay body cap: base64 (×4/3) must stay under the 6 MB synchronous-invoke response
 
     # --- respond (AWS Security Agent + AWS Continuum) ---
     RESPOND_WINDOW_DAYS = 7          # only events updated within this window are (re)considered

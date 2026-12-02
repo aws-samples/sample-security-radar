@@ -1187,7 +1187,7 @@ export interface SourceHealth {
   last_error: string | null;
   last_error_at: string | null;
   /**
-   * Why the source is served by a fallback channel (e.g. X via firecrawl when the X data source is out of quota); null when not degraded.
+   * Why the source is served by a fallback channel (e.g. a feed through the egress relay when the direct fetch failed); null when not degraded.
    */
   degraded?: string | null;
   items_24h: number;

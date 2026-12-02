@@ -12,6 +12,7 @@ import pytest
 from test_pipeline_replay import FETCHED, snapshot_raws
 
 from radar import pipeline, recheck
+from radar.limits import Limits
 from radar.store import MemoryStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,7 +65,9 @@ def test_a_changed_rule_lists_every_event_it_changes_with_before_and_after(world
 
 def test_an_event_whose_reports_are_gone_is_counted_apart():
     s = MemoryStore()
-    pipeline.ingest(snapshot_raws()[:40], s, FETCHED)
+    # not the archive entries (KEV catalog lines years old): those open no event (pipeline.stale_on_arrival)
+    fresh = [r for r in snapshot_raws() if r.published_at and (FETCHED - r.published_at).days <= Limits.STALE_ON_ARRIVAL_DAYS]
+    pipeline.ingest(fresh[:40], s, FETCHED)
     eid = next(iter(s.events))
     for i in s.events[eid]["item_ids"]:
         s.items.pop(i)

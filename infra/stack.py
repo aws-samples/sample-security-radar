@@ -6,6 +6,7 @@ from pathlib import Path
 
 import continuum_stack
 import mitigate_stack
+import relay_names
 from aws_cdk import CfnOutput, CfnResource, Duration, Fn, RemovalPolicy, SecretValue, Stack
 from aws_cdk import aws_apigateway as apigw
 from aws_cdk import aws_cloudfront as cf
@@ -101,7 +102,7 @@ class RadarStack(Stack):
 
         # value is set out-of-band (scripts/sync-collector-keys.sh) — never in code or CloudFormation
         secret = sm.Secret(self, "CollectorSecret", description="security-radar collector credentials "
-                           "(X_API_KEY, FIRECRAWL_API_KEYS)")
+                           "(X_API_KEY)")
 
         code = lambda_.Code.from_asset(str(ROOT / "build" / "lambda"))
         # which commit is live: `aws lambda get-function-configuration` answers it (scripts/verify.sh checks it is HEAD)
@@ -140,6 +141,11 @@ class RadarStack(Stack):
         # the station that reads untrusted feed content can write only source-state rows (R5.4)
         collect_fn = fn("CollectFn", "collect_batch", 180, write_keys=COLLECT_WRITE_KEYS)
         collect_fn.add_environment("SECRET_ARN", secret.secret_arn)
+        # the egress relays (infra/relay_stack.py, one per Region in relay_names order): feeds the Tokyo egress cannot
+        # reach; tried in this order by fetch.relay_get; invoke-only, on exactly these functions
+        relay_arns = [relay_names.function_arn(self.account, stage, r) for r in relay_names.regions(self.node)]
+        collect_fn.add_environment("EGRESS_RELAY_ARNS", ",".join(relay_arns))
+        collect_fn.add_to_role_policy(iam.PolicyStatement(actions=["lambda:InvokeFunction"], resources=relay_arns))
         secret.grant_read(collect_fn)
         raw.grant_put(collect_fn)
         # single writer for events: no concurrent cluster/merge races (DESIGN §5)

@@ -2,8 +2,12 @@
 finding fails the build. Each suppression says WHY it does not apply to this sample (and what production should do);
 a rule fixed in the stacks is not listed here (VPC7 flow logs, SF1/SF2 Step Functions logging + X-Ray: fixed)."""
 
-from aws_cdk import Aspects, Stack
-from cdk_nag import AwsSolutionsChecks, NagPackSuppression, NagSuppressions
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:     # CDK is imported in apply(): the py-test CI job has no aws_cdk and tests nag.staged directly
+    from aws_cdk import Stack
 
 REASONS: dict[str, str] = {
     "AwsSolutions-IAM4": "Two AWS managed policies, both logs-only: AWSLambdaBasicExecutionRole on the CDK-created "
@@ -45,20 +49,31 @@ REASONS: dict[str, str] = {
 }
 
 
-def apply(stacks: list[Stack]) -> None:
+def staged(path: str, suffix: str) -> str:
+    """A listed path is the live deployment's (/SecurityRadar/…); a `-c stage=t1` copy names its stacks with a suffix
+    (/SecurityRadarT1/…). Without this every stage deploy failed synth on nag=on (found 2026-11-30, deploying the relay
+    test stage) — deploy-all always passes nag=on."""
+    stack, _, rest = path.lstrip("/").partition("/")
+    return f"/{stack}{suffix}/{rest}"
+
+
+def apply(stacks: list[Stack], suffix: str = "") -> None:
     """Exempt exactly the (rule, resource) pairs in nag_findings.json (scripts/nag_findings.py writes it), each with
     its rule's reason (R5.4). It was add_stack_suppressions: every rule exempted for the whole stack, so a NEW resource
     with an unexplained finding passed silently."""
     import json
     import os
     from pathlib import Path
+
+    from aws_cdk import Aspects
+    from cdk_nag import AwsSolutionsChecks, NagPackSuppression, NagSuppressions
     findings: dict[str, list[str]] = json.loads((Path(__file__).with_name("nag_findings.json")).read_text())
     for s in stacks:
         Aspects.of(s).add(AwsSolutionsChecks(verbose=True))
         if os.environ.get("NAG_RAW") == "1":     # scripts/nag_findings.py: list every finding unexempted
             continue
         for rule, paths in findings.items():
-            for path in paths:
+            for path in (staged(x, suffix) for x in paths):
                 if path.startswith(f"/{s.stack_name}/"):
                     NagSuppressions.add_resource_suppressions_by_path(
                         s, path, [NagPackSuppression(id=rule, reason=REASONS[rule])], apply_to_children=True)

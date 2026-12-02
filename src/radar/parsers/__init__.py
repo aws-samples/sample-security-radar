@@ -171,45 +171,8 @@ def defihacklabs_poc(sol: str) -> dict[str, object]:
             "total_lost_text": total.group(1).strip() if total else None}
 
 
-_MD_ESC = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>~])")
-_X_STATUS_URL = re.compile(r"https://x\.com/(\w{1,15})/status/(\d{5,25})")
-_POST_HEAD = re.compile(r"^### \d+\. Post\s*$", re.MULTILINE)
-
-
-def x_profile_markdown(md: str) -> list[dict[str, Any]]:
-    """firecrawl's markdown of an x.com profile → tweets shaped like the X data source's (id, url, text, createdAt,
-    author.userName, entities.urls, retweeted_tweet), so the twitterapi parser below needs no second path. Blocks
-    are `### N. Post` / `Posted:` / `URL: [..](..)` / `> ` body lines; a block whose URL is not a status link is dropped
-    (the format is firecrawl's own post-processing and drifts — ISO vs RFC 2822 dates seen the same day)."""
-    out = []
-    for block in _POST_HEAD.split(md)[1:]:
-        posted = re.search(r"^Posted:\s*(.+)$", block, re.MULTILINE)
-        link = re.search(r"^URL:\s*\[[^\]]*\]\(([^)]+)\)", block, re.MULTILINE)
-        m = _X_STATUS_URL.fullmatch(link.group(1)) if link else None
-        if not (posted and m):
-            continue
-        body = [ln[2:] if ln.startswith("> ") else ln[1:] for ln in block.splitlines() if ln.startswith(">")]
-        while body and body[-1].strip() in ("", "---"):
-            body.pop()
-        text = _MD_ESC.sub(r"\1", "\n".join(body)).strip()
-        t: dict[str, Any] = {"id": m.group(2), "url": m.group(0), "text": text,
-                             "createdAt": _MD_ESC.sub(r"\1", posted.group(1)).strip(), "author": {"userName": m.group(1)},
-                             "entities": {"urls": [{"expanded_url": u} for u in re.findall(r"https?://[^\s)\]]+", text)]}}
-        if text.startswith("RT @"):
-            t["retweeted_tweet"] = {"url": None}   # only marks it a retweet; the original's URL is not in the snapshot
-        out.append(t)
-    return out
-
-
 def twitterapi(body: str, source_id: str) -> list[RawItem]:
     data = json.loads(body)
-    via = data.get("via", "twitterapi")
-    if "profiles" in data:   # the firecrawl fallback (fetch.firecrawl_x_profiles)
-        tweets = [t for md in data["profiles"].values() for t in x_profile_markdown(md)]
-        if not tweets and any(md.strip() for md in data["profiles"].values()):
-            # a login wall / format change parses to nothing — that is breakage, not "no new posts"
-            raise ValueError(f"parse_empty: 0 posts in {len(data['profiles'])} profile snapshots")
-        data = {"tweets": tweets}
     out = []
     for t in data.get("tweets") or []:
         author = (t.get("author") or {}).get("userName", "")
@@ -226,7 +189,7 @@ def twitterapi(body: str, source_id: str) -> list[RawItem]:
             source_id=source_id, url=t.get("url") or f"https://x.com/{author}/status/{t['id']}",
             title=re.sub(r"\s+", " ", text)[:140], text=text, published_at=timeutil.parse(t.get("createdAt")),
             guid=str(t["id"]), author=author, links=links,
-            extra={"x_status": str(t["id"]), "retweet": bool(rt), **({"via": via} if via != "twitterapi" else {})}))
+            extra={"x_status": str(t["id"]), "retweet": bool(rt)}))
     return out
 
 

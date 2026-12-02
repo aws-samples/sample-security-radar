@@ -41,7 +41,7 @@ def test_the_source_is_fetched_as_a_json_post_without_conditional_headers(monkey
         def __exit__(self, *a):
             return False
 
-    def urlopen(req, timeout, allow_hosts=None):
+    def urlopen(req, timeout, allow_hosts=None, connect_timeout=None):
         seen["req"] = req
         return R()
     monkeypatch.setattr(fetch, "urlopen", urlopen)

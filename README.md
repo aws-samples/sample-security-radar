@@ -234,8 +234,12 @@ or address from them.**
   and read by the production parser). Telegram channels are read from their public preview pages; WeChat
   official-account articles are read through the third-party RSS service `wechat2rss.xlab.app` — review whether those fit your use before you
   keep them enabled (`python -m radar.registry --explain` lists every source).
-- Optional paid fallback: with a `FIRECRAWL_API_KEY` configured, a blocked feed fetch is retried once through the
-  Firecrawl API — the feed URL is sent to `api.firecrawl.dev` (capped per source per day) and the source is marked degraded. Without a key nothing is sent there.
+- Blocked feeds: a direct fetch first gets a short connect timeout and one retry on a fresh connection; if it still
+  fails, it is retried through the egress relays — Lambdas in other AWS Regions (`infra/relay_stack.py`; order in
+  `infra/relay_names.py`: us-west-2, eu-west-1, ap-east-1), invoked through IAM only, that fetch registered feed hosts
+  only (capped per source per day; the source is marked degraded and names the Region that served it). A relay that
+  cannot reach the site hands over to the next one. No third-party scraping service is used. ap-east-1 is an opt-in
+  Region: enable it in the account, or deploy with `-c relay_regions=us-west-2,eu-west-1`.
 - Test fixtures were recorded once; third-party news text is reduced to title, link, date and one sentence (see `NOTICE`).
 - The UI is gated with HTTP Basic Auth at CloudFront (credential generated into AWS Secrets Manager). This is a demo gate,
   not an identity system — for anything beyond a demo, put the site behind Amazon Cognito or AWS IAM Identity Center.

@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.6.24] - 2026-12-02
+
+An entry that was already an archive when first collected (published 90+ days earlier) is context only — it opens, joins and merges no event; and one bulletin never merges two stories first reported more than 180 days apart.
+
+## [1.6.23] - 2026-12-02
+
+A theft event built from news alone now has a victim: the exchange that most of its headlines name, so a report sharing one body word no longer joins it.
+
+## [1.6.22] - 2026-12-02
+
+Blocked feeds: a stalled connect is retried once on a fresh connection, and the egress relays run in several Regions, tried in order (us-west-2, eu-west-1, ap-east-1), each inside a fair slice of the source's time budget.
+
+## [1.6.21] - 2026-11-30
+
+No third-party scraping service: a feed the collector's Region cannot reach is fetched by a relay Lambda in another Region (registered hosts only, reached only through IAM); X pauses and says so when its API has no credit.
+
 ## [1.6.20] - 2026-11-26
 
 A code-execution flaw in a mainstream cloud component with a public exploit is P0, authenticated or not (one independent reporter plus the exploit).

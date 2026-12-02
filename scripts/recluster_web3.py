@@ -46,6 +46,9 @@ def reclassify(it: Item) -> Item:
     raw = RawItem(source_id=it.source_id, url=it.url, title=it.title, text=it.text,
                   published_at=timeutil.parse(it.published_at), links=list(it.links), extra=dict(it.extra))
     it.eventful = pipeline.normalize(raw, BY_ID[it.source_id], timeutil.parse(it.fetched_at) or timeutil.now()).eventful
+    if pipeline.stale_on_arrival(it):                  # as ingest decides it: an archive entry stays on its own
+        it.eventful = False
+        it.extra["stale_on_arrival"] = True
     return it
 
 
@@ -118,6 +121,12 @@ def adopt(old: dict[str, Event], new: dict[str, Event], by_id: dict[str, Item], 
     attached — live: Odaily's 「Specter：已冻结币安黑客资金…」) can only attach through hard links on replay, but it was
     in an event, so it goes to the new event holding most of that event's items. Never drop a report."""
     placed = {i for ev in new.values() for i in ev.item_ids}
+    # … except an archive entry (pipeline.stale_on_arrival): it is left out on purpose — attached, it rewrites a current
+    # event's first report and CVE list (12-01: 20 ALAS2023 bulletins of 2025-06 in the Git RCE event)
+    archive = {i for oev in old.values() for i in oev.item_ids if i in by_id and by_id[i].extra.get("stale_on_arrival")}
+    if archive - placed:
+        print(f"  {len(archive - placed)} archive item(s) (stale on arrival) left unattached")
+    placed |= archive
     for oev in old.values():
         orphans = [i for i in oev.item_ids if i not in placed and i in by_id]
         if not orphans:
@@ -151,6 +160,13 @@ def fold_strays(new: dict[str, Event], by_id: dict[str, Item], now, old: dict[st
         ids = home.item_ids + new.pop(eid).item_ids
         home = pipeline.recompute(home, [by_id[i] for i in ids if i in by_id], now)
     new[home.event_id] = home
+
+
+def respond_dest(was: Event, owner: dict[str, str]) -> str | None:
+    """Where a removed event's respond state (AWS job records) goes: the event now holding the first of its reports
+    that is still placed. Not simply its first report — an archive entry left unattached holds no event (12-02 dry run:
+    the Git event's first report was a 2025 ALAS2023 bulletin, and its job records would have been dropped)."""
+    return next((owner[i] for i in was.item_ids if i in owner), None)
 
 
 def _tx(ev: Event) -> list[str]:
@@ -237,13 +253,21 @@ def main() -> int:
             print(f"  {eid} amount {was.amount_usd_latest} → {ev.amount_usd_latest}")
         print(f"  {eid} {tag} → {len(ev.item_ids):2d} items  {ev.severity} {ev.level}  first={ev.first_seen[:16]}  {ev.title[:60]}"
               + (f"  +tx {', '.join(h[:10] for h in gained)}" if gained else ""))
-    moves = {}
+    moves, stranded = {}, []
     for eid in removed:
-        dest = root_owner.get(old[eid].item_ids[0]) if old[eid].item_ids else None
+        # the event holding the first of its reports that is still placed (an archive entry left unattached — 12-02,
+        # the Git event's first report was an ALAS2023 bulletin of 2025 — holds no event, and its AWS job records
+        # would have been dropped: lost records can re-run paid jobs)
+        dest = respond_dest(old[eid], root_owner)
         resp = store.get_response(eid)
         print(f"  {eid} removed ({len(old[eid].item_ids)} items){'; respond state → ' + str(dest) if resp else ''}  {old[eid].title[:50]}")
         if resp and dest:
             moves[eid] = (dest, resp)
+        elif resp:
+            stranded.append(eid)
+    if stranded:
+        print(f"  ! respond state of {stranded} has no event to move to — nothing written (never drop job records)")
+        return 1
     if not args.apply:
         print("dry run — nothing written (add --apply)")
         return 0

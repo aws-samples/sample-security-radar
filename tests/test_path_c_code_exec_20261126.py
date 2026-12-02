@@ -1,5 +1,5 @@
 """Path C to P0 (2026-11-26): a flaw that executes code in a mainstream cloud component, with a public exploit, carried
-by ≥ 2 independent reporters, is P0 even when it needs authentication — PostgreSQL CVE-2026-6460 (CVSS 8.8, a
+by ≥ 1 independent reporter (Limits.P0_PATH_C_REPORTERS; the exploit is the second leg), is P0 even when it needs authentication — PostgreSQL CVE-2026-6460 (CVSS 8.8, a
 database user runs OS commands) sat at P1 for 13 days and was never pushed."""
 from __future__ import annotations
 

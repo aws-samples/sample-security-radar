@@ -40,7 +40,10 @@
   "/SecurityRadar/ReadApi/CloudWatchRole/Resource",
   "/SecurityRadar/RespondFn/ServiceRole/Resource",
   "/SecurityRadar/SubscribeFn/ServiceRole/Resource",
-  "/SecurityRadarContinuum/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB/ServiceRole/Resource"
+  "/SecurityRadarContinuum/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB/ServiceRole/Resource",
+  "/SecurityRadarRelay/RelayFn/ServiceRole/Resource",
+  "/SecurityRadarRelayEuWest1/RelayFn/ServiceRole/Resource",
+  "/SecurityRadarRelayUsWest2/RelayFn/ServiceRole/Resource"
  ],
  "AwsSolutions-IAM5": [
   "/SecurityRadar/AnalyzeFn/ServiceRole/DefaultPolicy/Resource",
@@ -72,7 +75,10 @@
   "/SecurityRadar/PublishFn/Resource",
   "/SecurityRadar/RespondFn/Resource",
   "/SecurityRadar/SubscribeFn/Resource",
-  "/SecurityRadarContinuum/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB/Resource"
+  "/SecurityRadarContinuum/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C512MiB/Resource",
+  "/SecurityRadarRelay/RelayFn/Resource",
+  "/SecurityRadarRelayEuWest1/RelayFn/Resource",
+  "/SecurityRadarRelayUsWest2/RelayFn/Resource"
  ],
  "AwsSolutions-S1": [
   "/SecurityRadar/AccessLogBucket/Resource",

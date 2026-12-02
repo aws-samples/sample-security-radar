@@ -109,12 +109,6 @@ find = if resp.status == 200 and not raws and source.parser not in EMPTY_OK:
 replace = if False:
 expect = tests/test_collect.py::test_empty_parse_of_a_200_is_a_failure_not_silence
 
-[M19 firecrawl upstream error page accepted]
-file = src/radar/fetch.py
-find = if upstream and upstream >= 400:
-replace = if False:
-expect = tests/test_collect.py::test_firecrawl_upstream_error_page_is_an_error
-
 [M20 no 429 retry]
 file = src/radar/fetch.py
 find = if e.status != 429 or attempt == Limits.TWITTERAPI_RETRIES:
@@ -1268,6 +1262,18 @@ find = and _HEADLINE_SLUG.search(urlsplit(u).path)}
 replace = and urlsplit(u).path not in ("", "/")}
 expect = tests/test_pipeline_replay.py::test_a_tweet_registers_no_url_key_for_a_homepage_a_tweet_or_a_digest
 
+[M224 x: a working twitterapi run keeps a stale degraded mark from the old fallback]
+file = src/radar/collect.py
+find = state.pop("degraded", None)
+replace = pass
+expect = tests/test_relay_20261130.py::test_a_working_x_source_clears_a_degraded_mark_left_by_the_old_fallback
+
+[M225 sources: a source served by the relay fallback shows ok]
+file = src/radar/publish.py
+find = return "degraded" if fails or st.get("degraded") else "ok"
+replace = return "degraded" if fails else "ok"
+expect = tests/test_relay_20261130.py::test_a_source_served_by_the_relay_fallback_reads_degraded_not_ok
+
 [M227 respond: an ineligible event's reason is recorded once and goes stale after it escalates]
 file = src/radar/handlers.py
 find = return (prev or {}).get("eligibility") != elig
@@ -1852,7 +1858,7 @@ expect = tests/test_amount_sanity.py::test_a_big_loss_beside_one_tiny_figure_kee
 
 [M359 amounts: 「USD 351.6 Million」 is not an amount]
 file = src/radar/signals.py
-find = r"|\bUSD\s?~?\s?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|thousand|m|mn|million|b|bn|billion)?\b",
+find = r"|\bUSD(?!1(?![0-9.,]))\s?~?\s?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|thousand|m|mn|million|b|bn|billion)?\b",
 replace = r"|(?!x)x()()",
 expect = tests/test_amount_sanity.py::test_usd_prefix_amounts_are_parsed
 
@@ -3873,41 +3879,41 @@ find = return v4 or res
 replace = return res
 expect = tests/test_fetch_ipv4.py::test_a_host_with_ipv4_resolves_to_ipv4_only
 
-[M1144 registry: a feed whose AWS egress is blocked keeps fetching direct (ubuntu_usn timeouts)]
+[M1144 registry: a feed whose AWS egress is blocked keeps fetching direct (doonsec timeouts)]
 file = src/radar/registry.py
 find = return Source(sid, name, tier, org, domain, parser, url, o[1], via=o[0], notes=o[2])
 replace = return Source(*row)
-expect = tests/test_registry_overrides.py::test_an_overridden_feed_is_fetched_through_firecrawl_and_says_why
+expect = tests/test_registry_overrides.py::test_an_overridden_feed_is_fetched_through_the_relay_and_says_why
 
-[M1145 collect: a timed-out / blocked direct feed is not retried through firecrawl]
+[M1145 collect: a timed-out / blocked direct feed is not retried through the egress relay]
 file = src/radar/collect.py
 find = if not _fallback_ok(source, e, st, now):
 replace = if True:
-expect = tests/test_collect.py::test_a_timed_out_feed_is_served_by_firecrawl_and_marked_degraded
+expect = tests/test_collect.py::test_a_timed_out_feed_is_served_by_the_relay_and_marked_degraded
 
-[M1146 collect: a 429 / 404 is retried through firecrawl (rate limits are respected, dead URLs are not chased)]
+[M1146 collect: a 429 / 404 is retried through the egress relay (rate limits are respected, dead URLs are not chased)]
 file = src/radar/collect.py
 find = or (e.code == "http_error" and (e.status in FALLBACK_HTTP or "block" in e.reason.lower()))):
 replace = or e.code == "http_error"):
 expect = tests/test_collect.py::test_a_rate_limited_or_missing_feed_is_not_retried_elsewhere
 
-[M1147 collect: a JSON API is fetched through firecrawl rawHtml (corrupts JSON)]
+[M1147 collect: a JSON API is retried through the relay fallback]
 file = src/radar/collect.py
-find = if source.via != "direct" or source.parser not in FIRECRAWL_FALLBACK_PARSERS:
+find = if source.via != "direct" or source.parser not in RELAY_FALLBACK_PARSERS:
 replace = if source.via != "direct":
 expect = tests/test_collect.py::test_a_blocked_feed_is_retried_but_a_json_api_never_is
 
-[M1148 collect: the per-source daily firecrawl fallback cap is ignored]
+[M1148 collect: the per-source daily relay fallback cap is ignored]
 file = src/radar/collect.py
-find = return used < Limits.FEED_FIRECRAWL_FALLBACKS_PER_DAY
+find = return used < Limits.FEED_RELAY_FALLBACKS_PER_DAY and (last is None or now - last >= gap)
 replace = return True
 expect = tests/test_collect.py::test_fallbacks_stop_at_the_daily_cap_and_a_direct_success_clears_degraded
 
-[M1149 collect: a feed served by firecrawl reads as plain ok (no degraded mark)]
+[M1149 collect: a feed served by the relay reads as plain ok (no degraded mark)]
 file = src/radar/collect.py
-find = st["degraded"] = f"direct {e.code}/{e.status}; served by firecrawl"     # visible on #/sources (not "ok")
+find = st["degraded"] = f"direct {e.code}/{e.status}; served by the egress relay ({resp.via})"     # visible on #/sources (not "ok")
 replace = pass
-expect = tests/test_collect.py::test_a_timed_out_feed_is_served_by_firecrawl_and_marked_degraded
+expect = tests/test_collect.py::test_a_timed_out_feed_is_served_by_the_relay_and_marked_degraded
 
 [M1150 clustering: a vulnerability advisory attaches to a theft event through a CVE it cited (Binance ← Patch Tuesday)]
 file = src/radar/pipeline.py
@@ -5158,12 +5164,6 @@ find = redirect = _GuardedRedirect(allow_hosts) if allow_hosts is not None else 
 replace = redirect = _GuardedRedirect(allow_hosts) if allow_hosts is not None else urllib.request.HTTPRedirectHandler()
 expect = tests/test_fetch_redirects.py::test_every_open_without_an_allowlist_carries_the_general_policy
 
-[M1366 a firecrawl answer is read without a cap (R2.8)]
-file = src/radar/fetch.py
-find = if len(raw) > Limits.HTTP_MAX_BYTES:    # a scrape is one page
-replace = if False:    # a scrape is one page
-expect = tests/test_fetch_redirects.py::test_a_firecrawl_answer_past_the_cap_is_refused_not_parsed
-
 [M1367 the general policy refuses even a public https hop (R2.8)]
 file = src/radar/fetch.py
 find = return not ip.is_global or ip.is_multicast
@@ -5491,8 +5491,8 @@ expect = tests/test_source_backoff.py::test_a_429_with_retry_after_is_stored_cap
 
 [M1434 the fallback quota is spent back to back again (R2.5)]
 file = src/radar/collect.py
-find = return used < Limits.FEED_FIRECRAWL_FALLBACKS_PER_DAY and (last is None or now - last >= gap)
-replace = return used < Limits.FEED_FIRECRAWL_FALLBACKS_PER_DAY
+find = return used < Limits.FEED_RELAY_FALLBACKS_PER_DAY and (last is None or now - last >= gap)
+replace = return used < Limits.FEED_RELAY_FALLBACKS_PER_DAY
 expect = tests/test_source_backoff.py::test_the_fallback_quota_is_spaced_over_the_day
 
 [M1435 a backed-off source reads as overdue (R2.5)]
@@ -5557,13 +5557,13 @@ expect = tests/test_keys_signals.py::test_r1_6_chinese_daily_roundups_are_digest
 
 [M1445 surge never speeds a T1 source up (R2.3)]
 file = src/radar/collect.py
-find = if surge and s.tier == "T1" and s.parser != "twitterapi" and s.via != "firecrawl":   # paid paths are not doubled
+find = if surge and s.tier == "T1" and s.parser != "twitterapi" and s.via != "relay":   # paid / cross-Region paths are not doubled
 replace = if False:
 expect = tests/test_cadence.py::test_surge_halves_a_free_t1_source_but_never_a_paid_one
 
-[M1446 surge doubles paid X requests (R2.3)]
+[M1446 surge doubles paid X / relayed requests (R2.3)]
 file = src/radar/collect.py
-find = if surge and s.tier == "T1" and s.parser != "twitterapi" and s.via != "firecrawl":   # paid paths are not doubled
+find = if surge and s.tier == "T1" and s.parser != "twitterapi" and s.via != "relay":   # paid / cross-Region paths are not doubled
 replace = if surge and s.tier == "T1":
 expect = tests/test_cadence.py::test_surge_halves_a_free_t1_source_but_never_a_paid_one
 
@@ -5695,9 +5695,9 @@ expect = tests/test_collect_batching.py::test_r2_5_a_host_that_fails_three_times
 
 [M1468 each call keeps its own timeout: a direct timeout plus its fallback outlast the source budget (R2.5)]
 file = src/radar/fetch.py
-find = return _open(req, timeout=_clamped(timeout, url), redirect=redirect)
-replace = return _open(req, timeout=timeout, redirect=redirect)
-expect = tests/test_fetch_budget.py::test_a_direct_timeout_and_its_fallback_share_one_budget
+find = left = _clamped(timeout, url)
+replace = left = timeout
+expect = tests/test_fetch_budget.py::test_a_follow_up_direct_call_gets_only_what_is_left_of_the_budget
 
 [M1469 a spent budget still opens the next call (R2.5)]
 file = src/radar/fetch.py
@@ -6187,8 +6187,8 @@ expect = tests/test_ops.py::test_each_rule_fires_on_its_fact
 
 [M1558 amounts: a stablecoin amount is no amount]
 file = src/radar/signals.py
-find = r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD)(?![A-Za-z0-9])"
-replace = r"(?!x)x"
+find = r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD|USD1)(?![A-Za-z0-9])"   # USD1: World Liberty's dollar coin
+replace = r"(?!x)x"   # USD1: World Liberty's dollar coin
 expect = tests/test_lighter_20261116.py::test_a_dollar_stablecoin_amount_reads_as_usd
 
 [M1559 amounts: a version number before USDC is an amount]
@@ -7364,3 +7364,255 @@ file = src/radar/limits.py
 find = P0_PATH_C_REPORTERS = 1
 replace = P0_PATH_C_REPORTERS = 2
 expect = tests/test_path_c_code_exec_20261126.py::test_the_live_shape_is_p0_end_to_end
+
+[M1771 relay: an unregistered host is fetched]
+file = src/radar/relay.py
+find = if urllib.parse.urlsplit(url or "").scheme != "https" or host not in allowed_hosts():
+replace = if False:
+expect = tests/test_relay_20261130.py::test_an_unregistered_host_is_refused_not_fetched
+
+[M1772 relay: the body cap is gone]
+file = src/radar/relay.py
+find = if len(body) > Limits.RELAY_MAX_BYTES:
+replace = if False:
+expect = tests/test_relay_20261130.py::test_a_body_past_the_cap_is_refused
+
+[M1773 relay: the invoke ignores the source's time budget]
+file = src/radar/fetch.py
+find = timeout = _clamped(Limits.RELAY_TIMEOUT_S if share is None else min(Limits.RELAY_TIMEOUT_S, share), url)
+replace = timeout = Limits.RELAY_TIMEOUT_S
+expect = tests/test_fetch_budget.py::test_a_direct_timeout_and_its_fallback_share_one_budget
+
+[M1774 relay: the relay's error is taken as content]
+file = src/radar/fetch.py
+find = if r.get("FunctionError") or out.get("error"):
+replace = if r.get("FunctionError"):
+expect = tests/test_relay_20261130.py::test_the_relays_fetch_error_reaches_the_collector_as_a_fetch_error
+
+[M1775 registry: the egress override skips SOCIAL rows (doonsec direct again)]
+file = src/radar/registry.py
+find = *(_feed(row) for row in SOCIAL),      # the egress overrides apply here too (doonsec is a SOCIAL row)
+replace = *(Source(*row) for row in SOCIAL),
+expect = tests/test_registry_overrides.py
+
+[M1776 x: twitterapi without credit is retried silently instead of pausing]
+file = src/radar/collect.py
+find = raise _x_paused(e) from e
+replace = return fetch.Response(200, '{"tweets": []}')
+expect = tests/test_relay_20261130.py::test_x_pauses_and_says_so_when_twitterapi_has_no_credit
+
+[M1777 collect: a relay-pinned source is fetched directly]
+file = src/radar/collect.py
+find = if source.via == "relay":        # a feed the radar's own egress cannot reach (registry.FEED_EGRESS_OVERRIDES)
+replace = if False:
+expect = tests/test_relay_20261130.py
+
+[M1778 deploy-all: the relay stacks are not deployed]
+file = scripts/deploy-all.sh
+find = "SecurityRadarRelay*$SUFFIX" "SecurityRadarMitigateDemo$SUFFIX" "SecurityRadar$SUFFIX"
+replace = "SecurityRadarMitigateDemo$SUFFIX" "SecurityRadar$SUFFIX"
+expect = tests/test_egress_failover_20261202.py::test_deploy_and_teardown_select_every_relay_stack
+
+[M1779 infra: -c relay_regions is ignored (an account without ap-east-1 cannot leave it out)]
+file = infra/relay_names.py
+find = picked = tuple(r.strip() for r in str(raw).split(",") if r.strip()) if raw else REGIONS
+replace = picked = REGIONS
+expect = tests/test_egress_failover_20261202.py::test_the_relay_order_follows_the_probe_and_can_be_overridden
+
+[M1780 nag: a stage copy gets the live stack names' exemptions (every stage deploy fails synth)]
+file = infra/nag.py
+find = return f"/{stack}{suffix}/{rest}"
+replace = return f"/{stack}/{rest}"
+expect = tests/test_nag_findings.py::test_a_stage_copy_gets_the_same_exemptions_under_its_own_stack_names
+
+[M1781 relay: a feed that holds the relay runs into the Lambda timeout (no answer, no log line)]
+file = src/radar/relay.py
+find = out = _POOL.submit(fetch_one, url, (event or {}).get("budget_s")).result(timeout=wait)
+replace = out = _POOL.submit(fetch_one, url, (event or {}).get("budget_s")).result()
+expect = tests/test_relay_20261130.py::test_a_feed_that_holds_the_relay_is_answered_relay_timeout_before_lambda_kills_it
+
+[M1782 relay: the fetch ignores the budget its caller passed (a second relay outlives the source budget)]
+file = src/radar/relay.py
+find = budget = Limits.RELAY_FETCH_BUDGET_S if budget_s is None else max(0.0, min(float(budget_s), Limits.RELAY_FETCH_BUDGET_S))
+replace = budget = 10**6
+expect = tests/test_egress_failover_20261202.py::test_the_relay_fetch_is_cut_to_the_budget_the_caller_passed
+
+[M1783 fetch: a stalled connect is not tried again (doonsec from Tokyo 50 % → 70 % with it)]
+file = src/radar/fetch.py
+find = in_connect = time.monotonic() - t0 <= Limits.HTTP_CONNECT_WINDOW_S
+replace = in_connect = False
+expect = tests/test_egress_failover_20261202.py::test_a_stalled_connect_is_retried_once_on_a_fresh_connection_with_the_full_timeouts
+
+[M1784 fetch: a non-network URLError (a refused scheme) is retried]
+file = src/radar/fetch.py
+find = if not isinstance(first.reason, OSError) or not in_connect or (
+replace = if not in_connect or (
+expect = tests/test_egress_failover_20261202.py::test_a_refused_scheme_is_not_retried
+
+[M1785 fetch: a slow answer after the connect window is retried (waits a 2nd full timeout)]
+file = src/radar/fetch.py
+find = in_connect = time.monotonic() - t0 <= Limits.HTTP_CONNECT_WINDOW_S
+replace = in_connect = True
+expect = tests/test_egress_failover_20261202.py::test_a_slow_answer_after_the_connect_window_is_not_retried
+
+[M1786 fetch: the connect retry starts with no budget left]
+file = src/radar/fetch.py
+find = left is not None and left < Limits.SOURCE_BUDGET_MIN_CALL_S):
+replace = False):
+expect = tests/test_egress_failover_20261202.py::test_no_second_try_when_the_source_budget_is_spent
+
+[M1787 fetch: connect + TLS run under the full read timeout again (a stalled connect holds 25 s)]
+file = src/radar/fetch.py
+find = self.timeout = short
+replace = self.timeout = read
+expect = tests/test_egress_failover_20261202.py::test_connect_and_handshake_get_the_short_timeout_and_the_reads_get_the_full_one
+
+[M1788 fetch: the body is read under the short connect timeout (slow feeds cut)]
+file = src/radar/fetch.py
+find = self.sock.settimeout(read)
+replace = self.sock.settimeout(short)
+expect = tests/test_egress_failover_20261202.py::test_connect_and_handshake_get_the_short_timeout_and_the_reads_get_the_full_one
+
+[M1789 fetch: the opener has no fast-connect handlers]
+file = src/radar/fetch.py
+find = _FastHTTPHandler(connect_timeout), _FastHTTPSHandler(connect_timeout)).open(
+replace = ).open(
+expect = tests/test_egress_failover_20261202.py::test_every_open_goes_through_the_fast_connect_handlers
+
+[M1790 relays: the first relay's network failure ends the chain (us-west-2 down = doonsec down)]
+file = src/radar/fetch.py
+find = if e.code not in _RELAY_NEXT:
+replace = if True:
+expect = tests/test_egress_failover_20261202.py::test_a_relay_that_cannot_reach_the_site_hands_over_to_the_next_region
+
+[M1791 relays: an answer every Region would give (404, refused) is asked again elsewhere]
+file = src/radar/fetch.py
+find = if e.code not in _RELAY_NEXT:
+replace = if False:
+expect = tests/test_egress_failover_20261202.py::test_an_answer_every_region_would_give_stops_the_chain
+
+[M1792 relays: the next relay is invoked with no time left]
+file = src/radar/fetch.py
+find = if left is not None and left < Limits.SOURCE_BUDGET_MIN_CALL_S:
+replace = if False:
+expect = tests/test_egress_failover_20261202.py::test_the_next_relay_is_not_tried_without_time_left
+
+[M1793 relays: the relay is not told how much time is left]
+file = src/radar/fetch.py
+find = FunctionName=arn, Payload=json.dumps({"url": url, "budget_s": round(budget_s, 1)}).encode())
+replace = FunctionName=arn, Payload=json.dumps({"url": url}).encode())
+expect = tests/test_egress_failover_20261202.py::test_a_relay_that_cannot_reach_the_site_hands_over_to_the_next_region
+
+[M1794 infra: a Region listed twice in relay_regions is accepted]
+file = infra/relay_names.py
+find = if len(set(picked)) != len(picked):
+replace = if False:
+expect = tests/test_egress_failover_20261202.py::test_the_relay_order_follows_the_probe_and_can_be_overridden
+
+[M1795 infra: the 11-30 relay stack is renamed (CloudFormation would replace it)]
+file = infra/relay_names.py
+find = tag = "" if region == "ap-east-1" else
+replace = tag = "" if False else
+expect = tests/test_egress_failover_20261202.py::test_the_first_relay_keeps_its_stack_id_and_the_new_ones_name_their_region
+
+[M1796 collect: a degraded source does not say which relay Region served it]
+file = src/radar/collect.py
+find = served by the egress relay ({resp.via})"
+replace = served by the egress relay"
+expect = tests/test_egress_failover_20261202.py::test_a_feed_served_by_a_relay_says_which_region
+
+[M1797 relays: the first relay takes the whole budget again (the last Region never gets a turn)]
+file = src/radar/fetch.py
+find = share = None if left is None else max(left / (len(arns) - i), min(left, Limits.RELAY_MIN_SHARE_S))
+replace = share = None
+expect = tests/test_egress_failover_20261202.py::test_the_source_budget_is_shared_out_so_every_region_gets_a_turn
+
+[M1798 relays: a late relay's slice is too short to succeed]
+file = src/radar/fetch.py
+find = share = None if left is None else max(left / (len(arns) - i), min(left, Limits.RELAY_MIN_SHARE_S))
+replace = share = None if left is None else left / (len(arns) - i)
+expect = tests/test_egress_failover_20261202.py::test_a_late_relay_still_gets_a_slice_long_enough_to_succeed
+
+[M1799 relay: the second try waits the full connect timeout (a failing Region holds the chain)]
+file = src/radar/relay.py
+find = resp = fetch.http_get(url, retry_connect_timeout=Limits.HTTP_CONNECT_TIMEOUT_S)
+replace = resp = fetch.http_get(url)
+expect = tests/test_egress_failover_20261202.py::test_a_relay_hands_over_fast_both_tries_use_the_short_connect_timeout
+
+[M1800 fetch: the 2nd try ignores the connect timeout it was given]
+file = src/radar/fetch.py
+find = connect_timeout=retry_connect_timeout)
+replace = connect_timeout=None)
+expect = tests/test_egress_failover_20261202.py::test_the_second_try_can_be_given_the_short_connect_timeout
+
+[M1801 relays: the Lambda connect timeout comes on top of the slice (three relays took 80.8 s of 60)]
+file = src/radar/fetch.py
+find = cfg = Config(connect_timeout=connect, read_timeout=max(1.0, timeout - connect), retries={"max_attempts": 1})
+replace = cfg = Config(connect_timeout=connect, read_timeout=timeout, retries={"max_attempts": 1})
+expect = tests/test_egress_failover_20261202.py::test_the_source_budget_is_shared_out_so_every_region_gets_a_turn
+
+[M1802 cluster: a news-only event names no victim again (one shared body word pulls any story in; live 12-01 P0)]
+file = src/radar/pipeline.py
+find = ev.entities = headline_victims(items)
+replace = ev.entities = sorted({i.entity for i in items if i.entity})
+expect = tests/test_headline_victim_20261202.py::test_a_report_sharing_only_a_body_word_stays_out_of_the_victims_event
+
+[M1803 cluster: one headline naming an exchange makes it the victim (a destination is not a victim)]
+file = src/radar/pipeline.py
+find = need = max(Limits.HEADLINE_VICTIM_MIN_REPORTS, (len(web3) + 1) // 2)
+replace = need = 1
+expect = tests/test_headline_victim_20261202.py::test_one_headline_naming_an_exchange_as_a_destination_does_not_make_it_the_victim
+
+[M1804 cluster: two exchanges named equally often both become victims]
+file = src/radar/pipeline.py
+find = return top if len(top) == 1 else []
+replace = return top
+expect = tests/test_headline_victim_20261202.py::test_a_structured_victim_wins_and_a_tie_names_nobody
+
+[M1805 cluster: a structured victim is overridden by the headlines]
+file = src/radar/pipeline.py
+find = named = sorted({i.entity for i in items if i.entity})
+replace = named = []
+expect = tests/test_headline_victim_20261202.py::test_a_structured_victim_wins_and_a_tie_names_nobody
+
+[M1806 ingest: an archive entry is an event again (ALAS2023 2025 bulletins clustered on arrival)]
+file = src/radar/pipeline.py
+find = return bool(pub and first) and (first - pub).days > Limits.STALE_ON_ARRIVAL_DAYS
+replace = return False
+expect = tests/test_stale_on_arrival_20261202.py::test_an_archive_entry_is_context_and_opens_no_event
+
+[M1807 ingest: a report first seen when it was new counts as an archive entry]
+file = src/radar/pipeline.py
+find = return bool(pub and first) and (first - pub).days > Limits.STALE_ON_ARRIVAL_DAYS
+replace = return bool(pub and first)
+expect = tests/test_stale_on_arrival_20261202.py::test_a_report_seen_when_it_is_new_is_not_an_archive_entry
+
+[M1808 attach: an archive entry attaches and rewrites a current event's first report and CVEs]
+file = src/radar/pipeline.py
+find = if not pin and item.extra.get("stale_on_arrival"):
+replace = if False:
+expect = tests/test_stale_on_arrival_20261202.py::test_an_archive_entry_does_not_rewrite_a_current_events_first_report_or_cves
+
+[M1809 merge: one bulletin merges stories first reported half a year apart (the 12-01 Git P0)]
+file = src/radar/pipeline.py
+find = if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS:
+replace = if False:
+expect = tests/test_stale_on_arrival_20261202.py::test_one_bulletin_does_not_merge_stories_first_reported_half_a_year_apart
+
+[M1810 repair: an event's job records go with its first report even when that is an unattached archive entry]
+file = scripts/recluster_web3.py
+find = return next((owner[i] for i in was.item_ids if i in owner), None)
+replace = return owner.get(was.item_ids[0]) if was.item_ids else None
+expect = tests/test_stale_on_arrival_20261202.py::test_a_repair_leaves_archive_entries_out_and_moves_job_records_to_the_first_placed_report
+
+[M1811 amount: the USD1 ticker reads as $1 again (the Binance theft's loss became $1.00)]
+file = src/radar/signals.py
+find = r"|\bUSD(?!1(?![0-9.,]))\s?~?\s?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|thousand|m|mn|million|b|bn|billion)?\b",
+replace = r"|\bUSD\s?~?\s?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|thousand|m|mn|million|b|bn|billion)?\b",
+expect = tests/test_stale_on_arrival_20261202.py::test_the_usd1_ticker_is_a_dollar_coin_not_one_dollar
+
+[M1812 amount: USD1 is not a dollar coin (2782.4 万枚 USD1 names no amount)]
+file = src/radar/signals.py
+find = r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD|USD1)(?![A-Za-z0-9])"   # USD1: World Liberty's dollar coin
+replace = r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD)(?![A-Za-z0-9])"   # USD1: World Liberty's dollar coin
+expect = tests/test_stale_on_arrival_20261202.py::test_the_usd1_ticker_is_a_dollar_coin_not_one_dollar
