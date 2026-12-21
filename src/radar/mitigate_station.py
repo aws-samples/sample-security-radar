@@ -9,6 +9,7 @@ scripts/promote.py) — the station renders a promoted plan as blocking and neve
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -165,21 +166,57 @@ def _security_hub(led: dict[str, Any], aws: Any, affected: dict[str, Any], out_e
                            "last_sent": len(send) if "error" not in res else 0}
 
 
-def run(store: Store, aws: Any, now: datetime) -> dict[str, Any]:
+def _full_reason(led: dict[str, Any], now: datetime, changed: list[str] | None, catalog_moved: bool) -> str | None:
+    """Why this run must look at every windowed event (None ⇒ only the changed ones). The changed list is what the
+    stations upstream touched this cycle — every input of an event's reports, response and pack moves through it —
+    so a full pass is needed only for what no event carries: the WAF changelog, the hourly safety net, a run whose
+    list was capped or that asked for full (changed is None), and the first run with this code."""
+    if changed is None:
+        return "requested"
+    at = timeutil.parse((led.get("pass") or {}).get("full_at"))
+    if at is None:
+        return "first"
+    if now - at >= timedelta(minutes=Limits.MITIGATE_FULL_PASS_MIN):
+        return "hourly"
+    return "catalog" if catalog_moved else None
+
+
+def run(store: Store, aws: Any, now: datetime, changed: list[str] | None = None) -> dict[str, Any]:
+    """changed: the event ids the stations before this one touched this cycle (None ⇒ look at every windowed event).
+    R12.2: live 12-14 this station read 67 k units a run (55 % of the radar's reads) re-reading the whole 30-day
+    window's responses, reports and rule packs every 5 minutes — almost all of it unchanged since the run before."""
     nowi, today = timeutil.iso(now), timeutil.iso(now)[:10]
     led = store.get_source_state(MITIGATE_KEY)
     promoted = (store.get_source_state(PROMOTE_KEY).get("waf") or {})
     errors: list[dict[str, str]] = []
+    rows_before = json.dumps((led.get("catalog") or {}).get("rows"), sort_keys=True)
     catalog = _catalog(led, aws, today, errors, now)
+    why = _full_reason(led, now, changed, json.dumps(led["catalog"].get("rows"), sort_keys=True) != rows_before)
     by_target = _inspector(led, aws, today, errors)
     acl_refs = aws.web_acls()
     since = decisions.window_start("waf_stage", "M_OUT_OF_WINDOW", now)   # the decision table's window (page reads it too)
     plans_by_event: dict[str, list[mitigate.WafPlan]] = {}
     affected: dict[str, tuple[Any, list[dict[str, Any]]]] = {}   # event_id → (event, affected targets) for Security Hub
-    for ev in store.events_updated_since(since):
+    # one batched read each for the whole window (the loops below and _rule_packs then hit the per-run cache), not one
+    # GetItem + one BatchGetItem per event: live 2026-12-08 the window held 15,997 events / 25,317 reports, ~32 k serial
+    # round trips, and 48 of 51 runs that day timed out at 300 s — the ledger is written last, so each one was lost
+    window = store.events_updated_since(since)
+    win_ids = {ev.event_id for ev in window}
+    # a delta run reads: the changed events, plus the events whose response had targets last time (their WAF plans
+    # are re-merged every run). A response gets targets only through Respond or a move, and both report the event as
+    # changed ⇒ an unchanged event outside that set still has none
+    focus = win_ids if why else set(changed or []) & win_ids
+    read = win_ids if why else focus | (set(led.get("resp_targets") or []) & win_ids)
+    store.get_responses([ev.event_id for ev in window if ev.event_id in read])
+    store.get_items([i for ev in window if ev.event_id in read for i in ev.item_ids])
+    with_targets: list[str] = []
+    for ev in window:
+        if ev.event_id not in read:
+            continue
         resp = respond.to_response(store.get_response(ev.event_id), NAMES, nowi)
         if not resp or not resp.get("targets"):
             continue
+        with_targets.append(ev.event_id)
         hit = [t for t in resp["targets"] if t.get("verdict") == "affected"]
         if hit:
             affected[ev.event_id] = (ev, hit)
@@ -188,13 +225,16 @@ def run(store: Store, aws: Any, now: datetime) -> dict[str, Any]:
         if plans:
             plans_by_event[ev.event_id] = plans
     dns_by_event: dict[str, list[str]] = {}
-    for ev in store.events_updated_since(since):
-        ds = patterns.indicators([ev.title, *(f"{i.title} {i.text}" for i in store.get_items(ev.item_ids))]).domains
+    before = led.get("events") or {}
+    for ev in window:
+        # an unchanged event has the same title and reports ⇒ the same domains as last run (kept in its ledger row)
+        ds = (patterns.indicators([ev.title, *(f"{i.title} {i.text}" for i in store.get_items(ev.item_ids))]).domains
+              if ev.event_id in focus else ((before.get(ev.event_id) or {}).get("dns") or {}).get("domains") or [])
         if ds:
             dns_by_event[ev.event_id] = ds
     dns = _dns(led, aws, dns_by_event, store.get_source_state(PROMOTE_KEY).get("dns") or {}, errors)
     insp_by_event: dict[str, list[dict[str, Any]]] = {}
-    for ev in store.events_updated_since(since):
+    for ev in window:
         hits = [{"target_id": tid, **f} for tid, fs in sorted(by_target.items()) for f in inspector.for_event(ev.cves, fs)]
         if hits:
             insp_by_event[ev.event_id] = hits
@@ -280,16 +320,33 @@ def run(store: Store, aws: Any, now: datetime) -> dict[str, Any]:
                                    if eid in dns_by_event else None)}
     led["dns"] = dns
     _security_hub(led, aws, affected, out_events, nowi, errors)
+    labels_fp = hashlib.sha256(json.dumps(labels, sort_keys=True).encode()).hexdigest()[:16]
+    pack_why = why or ("labels" if labels_fp != (led.get("pass") or {}).get("labels") else None)
+    pk_err: list[dict[str, str]] = []
     try:   # P2: WAF rule pack per event (own rows) — a failure there must not cost this run its M3 ledger
-        packs_changed = _rule_packs(store, aws, now, catalog, labels, errors)
+        packs_changed = _rule_packs(store, aws, now, catalog, labels, pk_err, None if pack_why else focus)
     except Exception as e:   # noqa: BLE001 — recorded in errors (the ledger below), never swallowed
         packs_changed = []
-        errors.append({"channel": "waf", "what": "rule packs", "error": f"{type(e).__name__}: {str(e)[:280]}"})
+        pk_err.append({"channel": "waf", "what": "rule packs", "error": f"{type(e).__name__}: {str(e)[:280]}"})
         log.warning(json.dumps({"station": "mitigate", "degraded": "rule_packs_failed", "error": str(e)[:200]}))
+    if not pack_why:
+        # a delta run did not look at the other events' packs: their last full pass's errors still stand — carried,
+        # marked, never dropped as "0 errors" (live 12-13: every full pass 1 error, every delta run 0)
+        fresh = {x["what"] for x in pk_err}
+        pk_err += [{**x, "carried_from": x.get("carried_from") or (led.get("pass") or {}).get("full_at")}
+                   for x in led.get("pack_errors") or []
+                   if x["what"] not in fresh and not any(eid in x["what"] for eid in focus)]
+    led["pack_errors"] = pk_err
+    errors += pk_err
+    prev_pass = led.get("pass") or {}
+    led["resp_targets"] = sorted(with_targets)
+    led["pass"] = {"kind": "full" if why else "delta", "reason": why or pack_why, "events": len(focus),
+                   "full_at": nowi if why else prev_pass.get("full_at"), "labels": labels_fp}
     led.update({"events": out_events, "errors": errors, "run_at": nowi, "waf_grown": grown,
                 "web_acls": [{"target_id": t, **r} for t, r in sorted(acl_refs.items())]})
     store.put_source_state(MITIGATE_KEY, led)
-    return {"events": sorted(set(out_events) | set(packs_changed)), "errors": len(errors)}
+    return {"events": sorted(set(out_events) | set(packs_changed)), "errors": len(errors), "pass": led["pass"]["kind"],
+            "reason": led["pass"]["reason"], "looked_at": len(focus)}
 
 
 def _capacity(pack: dict[str, Any], aws: Any, budget: list[int], today: str, prev: dict[str, Any]) -> dict[str, Any]:
@@ -323,13 +380,18 @@ def _capacity(pack: dict[str, Any], aws: Any, budget: list[int], today: str, pre
 
 
 def _rule_packs(store: Store, aws: Any, now: datetime, catalog: dict[str, list[mitigate.CveRules]],
-                labels: dict[str, list[str]], errors: list[dict[str, str]]) -> list[str]:
+                labels: dict[str, list[str]], errors: list[dict[str, str]], only: set[str] | None = None) -> list[str]:
     """P2: one customer-owned RulePack per windowed event (radar.rulepack), written to its own row only when it changed;
     returns the event ids whose pack changed (their pages are rebuilt). nuclei templates come from radar.pocs (budgeted,
     allowlisted); a PoC outage is an error here and `unavailable` on the page, never 「无模板」."""
     from radar import pocs, rulepack
     since = timeutil.iso(now - timedelta(days=Limits.MITIGATE_WINDOW_DAYS))
-    evs = store.events_updated_since(since)
+    # only: the events whose pack inputs (reports, response, CVEs) moved — the others keep their stored pack
+    evs = [ev for ev in store.events_updated_since(since) if only is None or ev.event_id in only]
+    # batched up front (no-ops for what run() already read): a labels rebuild on a delta run would otherwise read
+    # every event's response and reports one call at a time — the 12-08 timeout shape
+    store.get_responses([ev.event_id for ev in evs])
+    store.get_items([i for ev in evs for i in ev.item_ids])
     stats: dict[str, Any] = {}
     poc = pocs.refresh(store, sorted({c for ev in evs for c in ev.cves}), now, aws.poc_get, stats=stats)
     if stats.get("poc_degraded"):

@@ -183,8 +183,9 @@ owner. Agents read through Amazon API Gateway (`/api/*`, Amazon Cognito tokens).
 ## Deploy
 
 **Prerequisites:** a **non-production** AWS account; AWS Continuum code scanning (preview) available in the account;
-AWS Security Agent in `ap-northeast-1`; Amazon Bedrock access to Anthropic Claude Sonnet / Haiku; CDK bootstrapped in
-`ap-northeast-1` and `us-east-1`; `uv`, Node.js ≥ 22, AWS CLI v2.
+AWS Security Agent in the home Region; Amazon Bedrock access to Anthropic Claude Sonnet / Haiku; CDK bootstrapped in
+the home Region, `us-east-1` and each relay Region; `uv`, Node.js ≥ 22, AWS CLI v2. The home Region is
+`ap-northeast-1` unless you choose another (see *Choosing the Region* below).
 
 ```bash
 git clone https://github.com/aws-samples/sample-security-radar.git && cd sample-security-radar
@@ -194,6 +195,27 @@ STAGE=demo ./scripts/deploy-all.sh               # an isolated copy (every name 
 STAGE=demo ./scripts/verify.sh                   # PASS/FAIL acceptance + integration coverage
 STAGE=demo ./scripts/destroy-stage.sh            # remove that copy
 ```
+
+**Choosing the Region.** The radar's main stack (pipeline, table, site, AWS Security Agent) runs in its home Region,
+`ap-northeast-1` by default:
+
+```bash
+RADAR_REGION=ap-southeast-1 ./scripts/deploy-all.sh          # home Region: Singapore
+RELAY_REGIONS=us-west-2,eu-west-1 ./scripts/deploy-all.sh    # egress relays, in the order tried (default us-west-2,eu-west-1,ap-east-1)
+```
+
+| Part | Region | Your choice? |
+|---|---|---|
+| Radar main stack | `RADAR_REGION`, default `ap-northeast-1` | Yes |
+| Egress relays | `RELAY_REGIONS` | Yes; `ap-east-1` is an opt-in Region — leave it out if the account has not enabled it |
+| AWS Continuum, WAF demo | `us-east-1` | No: Continuum and CLOUDFRONT-scope web ACLs exist only there |
+
+Before anything is deployed the script asks the account whether the home Region has AWS Security Agent and Amazon
+Bedrock, and whether every Region a stack goes to is CDK
+bootstrapped; a missing item stops the deploy and names the cause. Measured 2026-12-17: `ap-northeast-1` and
+`ap-southeast-1` pass; `ap-east-1` has no Security Agent or Bedrock endpoint and cannot be the home Region. The Region
+is recorded in the stack's outputs, so later scripts in a new shell need no `RADAR_REGION`; deploying a stage that
+already exists in another Region is refused (it would create a second copy, not move it).
 
 Deleting the stack keeps one role: the Amazon API Gateway CloudWatch Logs role (`ReadApi/CloudWatchRole`, policy
 `AmazonAPIGatewayPushToCloudWatchLogs`). It is an account-level API Gateway setting that other APIs in the same account
@@ -213,6 +235,24 @@ the value never appears on a command line). Without it the step records `not_con
 
 Optional: AWS Security Hub export with `-c security_hub=on` (an account-wide service — enabled without any default
 standards; off by default in this sample).
+
+Optional: choose the Bedrock model of each tier — `BRIEF_MODEL=<model id>` (analysis cards, attack paths, digest,
+retitling; default Claude Sonnet 5.5) and `FAST_MODEL=<model id>` (cluster and send judges; default Claude Haiku 5.5)
+before `./scripts/deploy-all.sh`, or `brief_model` / `fast_model` in the `infra/cdk.json` context. Any Bedrock model id or inference profile works; a value that is not a model id stops the deploy. Compare
+outputs on your own history before moving a tier — a cheaper model writes more confident errors. Model fees a month at one reference deployment's
+volume (24 hours on 2026-12-14/15: writing 0.66M input / 0.16M output tokens a day, judging 0.17M / 0.16M; Tokyo list
+prices; the same token counts assumed for every model — reasoning models spend more): Sonnet 5.5 + Haiku 5.5 (default)
+≈ $91, Haiku 5.5 for both ≈ $7, GPT-6.2 Sol + Kimi K2.5 ≈ $110, GPT-6.2 Sol for both ≈ $148.
+
+Before moving a tier, run the quality trial with the models you would deploy (`RADAR_MODEL_BRIEF=<model id>` /
+`RADAR_MODEL_FAST=<model id>`; unset = the defaults): `AWS_PROFILE=<profile> uv run python scripts/model_trial.py` — it
+checks that each tier answers, writes five
+analysis cards from the shipped event fixtures (share that parse; share of sentences passing the citation and number
+checks) and judges the 30 hand-written, hand-labelled event pairs in `tests/fixtures/judge_public` (15 the same
+incident, 15 different — one victim with two incidents, templated titles, one incident in two languages); it exits 1
+if a bar is missed (cards parsed ≥ 0.8, sentences grounded ≥ 0.8, "same event" precision ≥ 0.9, no failed call).
+Measured 2026-12-15 on Bedrock Claude Haiku 5.5 (the default judge): precision 1.0, recall 0.93. After the deploy the gate
+calls each tier once from the analyze function.
 
 **Costs.** AWS Continuum code scanning bills per inference unit — see the AWS Continuum pricing page; scans are the
 dominant cost, which is why the radar scans only to validate its own findings. Bedrock, Lambda, DynamoDB, S3 and

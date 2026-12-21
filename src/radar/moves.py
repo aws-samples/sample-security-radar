@@ -5,7 +5,7 @@ Mercado follow-up on the Binance page) could only be fixed by changing a rule an
 moves it, with three guarantees:
 
 - both events are recomputed from the reports they now hold;
-- an event's keys are exactly the keys its reports contribute (pipeline.indexed_keys) — the keys the moved report
+- an event's keys are exactly the keys its reports lend it (pipeline._lent_keys, the attach rules) — the keys the moved report
   lent its old event leave with it, index rows included, so the next report of that story no longer finds the old event;
 - the report is pinned (item.extra["event_pin"]): a later revision of it, or a replay, attaches it to the pinned event
   (pipeline.attach), not to wherever the rules would send it.
@@ -30,8 +30,13 @@ class MoveError(ValueError):
         self.detail = {"error": error, "message": message, "actual": actual, "limit": limit}
 
 
-def event_keys(items: list[Item]) -> list[str]:
-    return sorted({k for i in items for k in pipeline.indexed_keys(i)})
+def event_keys(items: list[Item], ev: Event | None = None) -> list[str]:
+    """The keys these reports lend `ev` (recomputed from them) under the same rules attach applies (pipeline._lent_keys:
+    no digest's url / dg: in an incident, no amt: but the event's loss). Without `ev`: every key they index (12-21
+    merge-guard review: a repair rebuilt with indexed_keys and gave a moved event back a digest's or a side story's key)."""
+    if ev is None:
+        return sorted({k for i in items for k in pipeline.indexed_keys(i)})
+    return sorted({k for i in items for k in pipeline._lent_keys(i, ev, items)})
 
 
 def _rewrite(store: Store, ev: Event, was: Event | None, item_ids: list[str], now: datetime, moved: str) -> Event:
@@ -39,7 +44,7 @@ def _rewrite(store: Store, ev: Event, was: Event | None, item_ids: list[str], no
     at = timeutil.iso(now)
     items = store.get_items(item_ids)
     new = pipeline.recompute(Event.from_dict(ev.to_dict()), items, now)
-    new.keys = event_keys(items)
+    new.keys = event_keys(items, new)
     new.timeline = sorted([*(was.timeline if was else []), *pipeline._timeline_diff(was, new, at, moved),
                            {"at": at, "kind": "repaired", "from": None, "to": new.level, "item_id": moved}],
                           key=lambda t: t["at"])
@@ -126,3 +131,73 @@ def misplaced_candidates(store: Store, evs: list[Event], limit: int = 200) -> li
             out.append({"item_id": it.item_id, "title": it.title, "event_id": ev.event_id, "event_title": ev.title,
                         "kind": "elsewhere" if best else "rejected", "to": best})
     return out
+
+
+def detach_thread(store: Store, event_id: str, sub_id: str, now: datetime, carried_from: str,
+                  apply: bool = False) -> dict[str, Any]:
+    """One notify row's thread let go (notify.detach), when that thread was opened for ANOTHER event's notice and a merge
+    carried it here: the event's next message then opens a thread of its own, and the old notice is never edited.
+    `carried_from`: the event the notice was sent for — it must be in the removal ledger as merged into `event_id`, and
+    the row must hold that event's thread (its own row, kept with its `moved:` correction), else nothing is changed.
+    Dry run unless `apply`. Returns {"key", "before", "after", "written"}."""
+    from radar import notify, notify_station  # station modules: not imported by the cluster code above
+    key = notify_station.state_key(event_id, sub_id)
+    row = store.get_source_state(key)
+    if not row or not row.get("thread"):
+        raise MoveError("no_thread", "the event has no notify row with a thread for this subscription", key, "a row with a thread")
+    if (store.get_source_state(removals.REMOVED_KEY).get(carried_from) or {}).get("to") != event_id:
+        raise MoveError("not_carried", "the removal ledger does not say that event was merged into this one", carried_from,
+                        f"merged into {event_id}")
+    old = store.get_source_state(notify_station.state_key(carried_from, sub_id))
+    if (old or {}).get("thread") != row["thread"]:
+        raise MoveError("thread_not_carried", "the row's thread is not the one the absorbed event's notice opened",
+                        bool(old), "the same thread")
+    after = notify.detach(row, None, timeutil.iso(now), f"carried_from:{carried_from}")
+    if apply:
+        store.put_source_state(key, after)
+    return {"key": key, "before": row, "after": after, "written": apply}
+
+
+DUP = "duplicate_of"
+
+
+def copies_in(items: list[Item]) -> dict[str, str]:
+    """{copy item_id: kept item_id} — reports of one source with one canonical URL in one event; the earliest fetched
+    is kept. Live 2026-12-08: CrowdStrike's feed gave a post a new guid on every fetch, so one post became up to 168
+    reports of its event (registry.UNSTABLE_GUID_FEEDS stops new ones; this removes the stored ones). A source whose
+    entries share one page by design (url_is_identity False) has no copies: its URL is not its identity."""
+    from radar.registry import BY_ID
+    seen: dict[tuple[str, str], str] = {}
+    out: dict[str, str] = {}
+    kept: list[Item] = []
+    for it in sorted(items, key=lambda i: (i.fetched_at, i.item_id)):
+        # a reissued-id source (Google News, Telegram): its URL changes too, so title + text + time (pipeline.copy_of)
+        if orig := pipeline.copy_of(it, kept):
+            out[it.item_id] = out.get(orig, orig)
+            continue
+        kept.append(it)
+        src = BY_ID.get(it.source_id)
+        if not it.canonical_url or src is None or not src.url_is_identity:
+            continue
+        k = (it.source_id, it.canonical_url)
+        if k in seen:
+            out[it.item_id] = seen[k]
+        else:
+            seen[k] = it.item_id
+    return out
+
+
+def drop_copies(store: Store, ev: Event, now: datetime) -> dict[str, str]:
+    """Take an event's copies out of it (copies_in) and recompute it from the reports it keeps. A copy is not deleted:
+    it stays stored, marked item.extra["duplicate_of"], so the repair can be undone and audited. Returns the copies."""
+    items = store.get_items(ev.item_ids)
+    copies = copies_in(items)
+    if not copies:
+        return {}
+    for it in items:
+        if it.item_id in copies:
+            it.extra = {**it.extra, DUP: copies[it.item_id]}
+            store.put_item(it)
+    keep = [i for i in ev.item_ids if i not in copies]
+    _rewrite(store, ev, ev, keep, now, next(iter(copies)))
+    return copies

@@ -35,7 +35,7 @@ RECENT_DAYS = 7
 MIN_ITEMS = 3
 MAX_EVIDENCE = 14
 TEXT_CHARS = 700
-MAX_TOKENS = 600
+MAX_TOKENS = 3000   # 12-09 replay: 600 truncated Sonnet 1/20 (Haiku 16/20); 3,000 truncated none
 HEDGE = re.compile(r"\b(alleged(ly)?|might|possibl[ey]|suspect(ed)?|reportedly|likely|could|rumou?r(ed)?|unconfirmed|"
                    r"believed)\b|据称|疑似|可能|或许|传闻|未经证实|据传|猜测", re.IGNORECASE)
 # "may" is case-sensitive (R1.7): "may have" hedges, "May 3" is a month. A capital May hedges only before a verb.

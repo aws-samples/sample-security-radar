@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
 ui_arn=$(out UiSecretArn); kvs_arn=$(out AuthStoreArn)
-hash=$(aws secretsmanager get-secret-value --region ap-northeast-1 --secret-id "$ui_arn" --query SecretString --output text \
+hash=$(aws secretsmanager get-secret-value --region "$RADAR_REGION" --secret-id "$ui_arn" --query SecretString --output text \
   | uv run -q python -I -c '
 import base64, hashlib, json, sys
 d = json.load(sys.stdin)

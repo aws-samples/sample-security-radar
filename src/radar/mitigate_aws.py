@@ -14,7 +14,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from radar import fetch, mitigate
+from radar import fetch, mitigate, region
 
 WAF_REGION = "us-east-1"
 _clients: dict[str, Any] = {}
@@ -44,7 +44,7 @@ def scan_sbom(doc: dict[str, Any]) -> dict[str, Any]:
     import json
     try:
         if "inspector-scan" not in _clients:
-            _clients["inspector-scan"] = boto3.client("inspector-scan", region_name=os.environ.get("AWS_REGION", "ap-northeast-1"))
+            _clients["inspector-scan"] = boto3.client("inspector-scan", region_name=region.name())
         r = _clients["inspector-scan"].scan_sbom(sbom=doc, outputFormat="CYCLONE_DX_1_5")
         return {"sbom": r["sbom"] if isinstance(r["sbom"], dict) else json.loads(r["sbom"])}
     except (ClientError, BotoCoreError) as e:
@@ -139,7 +139,7 @@ def put_rules(ref: dict[str, str], acl: dict[str, Any], lock: str, rules: list[d
 # ---------------------------------------------------------------- Route 53 Resolver DNS Firewall (radar Region)
 def _r53r() -> Any:
     if "r53r" not in _clients:
-        _clients["r53r"] = boto3.client("route53resolver", region_name=os.environ.get("AWS_REGION", "ap-northeast-1"))
+        _clients["r53r"] = boto3.client("route53resolver", region_name=region.name())
     return _clients["r53r"]
 
 
@@ -198,7 +198,7 @@ def security_hub() -> dict[str, str] | None:
         return None
     if "account" not in _clients:
         _clients["account"] = boto3.client("sts").get_caller_identity()["Account"]
-    return {"account": _clients["account"], "region": os.environ.get("AWS_REGION", "ap-northeast-1"),
+    return {"account": _clients["account"], "region": region.name(),
             "site_url": os.environ.get("SITE_URL", "")}
 
 
@@ -206,7 +206,7 @@ def security_hub_import(findings: list[dict[str, Any]]) -> dict[str, Any]:
     """BatchImportFindings in chunks of 100; returns the ids Security Hub rejected."""
     try:
         if "securityhub" not in _clients:
-            _clients["securityhub"] = boto3.client("securityhub", region_name=os.environ.get("AWS_REGION", "ap-northeast-1"))
+            _clients["securityhub"] = boto3.client("securityhub", region_name=region.name())
         failed = []
         for i in range(0, len(findings), 100):
             r = _clients["securityhub"].batch_import_findings(Findings=findings[i:i + 100])

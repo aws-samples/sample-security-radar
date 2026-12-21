@@ -1,0 +1,184 @@
+{
+ "it_8cd1d911af9c02c1": {
+  "item_id": "it_8cd1d911af9c02c1",
+  "source_id": "gn_crypto_hack",
+  "tier": "T3",
+  "org": "gn_crypto_hack",
+  "domain": "web3",
+  "url": "https://news.google.com/rss/articles/CBMitAFBVV95cUxPWWxvR19…",
+  "title": "Mantle Proposes 30K $ETH Loan to Aave After $292M Kelp Exploit",
+  "text": "Mantle Proposes 30K $ETH Loan to Aave After $292M Kelp Exploit CoinMarketCap",
+  "published_at": "2026-12-03T07:13:28Z",
+  "fetched_at": "2026-12-03T09:55:00Z",
+  "eventful": true,
+  "signals": {
+   "exploited": "unclear",
+   "kev": false,
+   "poc": false,
+   "amount_usd": 292000000.0
+  },
+  "entity": null,
+  "pts": [
+   {
+    "value": 292000000.0,
+    "observed_at": "2026-12-03T07:13:28Z"
+   }
+  ]
+ },
+ "it_12da82f9343f5ccd": {
+  "item_id": "it_12da82f9343f5ccd",
+  "source_id": "cointelegraph",
+  "tier": "T2",
+  "org": "cointelegraph",
+  "domain": "web3",
+  "url": "https://cointelegraph.com/features/exclusive-how-thorchain-reopened-ether-trading-after-bybit-hack?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+  "title": "EXCLUSIVE: How THORChain reopened Ether trading after the $1.5B Bybit hack",
+  "text": "Nodes registered to two wallets cast 11 of 19 votes to reopen Ether swaps as hackers moved stolen funds after the $1.5 billion Bybit hack. One of the two wallets was linked to co-founder Chad Barraford.",
+  "published_at": "2026-12-02T15:00:00Z",
+  "fetched_at": "2026-12-02T15:19:42Z",
+  "eventful": true,
+  "signals": {
+   "exploited": "unclear",
+   "kev": false,
+   "poc": false,
+   "amount_usd": 1500000000.0
+  },
+  "entity": null,
+  "pts": [
+   {
+    "value": 1500000000.0,
+    "observed_at": "2026-12-02T15:00:00Z"
+   }
+  ]
+ },
+ "it_836c4ba70f868b6e": {
+  "item_id": "it_836c4ba70f868b6e",
+  "source_id": "tg_cointelegraph",
+  "tier": "T3",
+  "org": "cointelegraph",
+  "domain": "web3",
+  "url": "https://t.me/cointelegraph/73680",
+  "title": "EXCLUSIVE:",
+  "text": "🚨\nEXCLUSIVE:\nTHORChain nodes registered to just two wallets cast 11 of 19 votes to reopen ETH swaps after the $1.5B Bybit hack.\nCointelegraph linked one wallet responsible for 6 votes to co-founder Chad Barraford.\nhttps://cointelegraph.com/features/exclusive-how-thorchain-reopened-ether-trading-after-bybit-hack\nNews\n|\nMarkets\n|\n",
+  "published_at": "2026-12-02T15:02:24Z",
+  "fetched_at": "2026-12-02T15:19:42Z",
+  "eventful": false,
+  "signals": {
+   "exploited": "unclear",
+   "kev": false,
+   "poc": false,
+   "amount_usd": 1500000000.0
+  },
+  "entity": null,
+  "pts": [
+   {
+    "value": 1500000000.0,
+    "observed_at": "2026-12-02T15:02:24Z"
+   }
+  ]
+ },
+ "it_ea3630235df38295": {
+  "item_id": "it_ea3630235df38295",
+  "source_id": "gn_crypto_hack",
+  "tier": "T3",
+  "org": "gn_crypto_hack",
+  "domain": "web3",
+  "url": "https://news.google.com/rss/articles/CBMiqwFBVV95cUxOVGJISW5…",
+  "title": "Two Wallets Drove Vote to Reopen THORChain After $1.5B Bybit Hack",
+  "text": "Two Wallets Drove Vote to Reopen THORChain After $1.5B Bybit Hack Dosya Haber",
+  "published_at": "2026-12-02T15:43:23Z",
+  "fetched_at": "2026-12-03T01:44:48Z",
+  "eventful": true,
+  "signals": {
+   "exploited": "unclear",
+   "kev": false,
+   "poc": false,
+   "amount_usd": 1500000000.0
+  },
+  "entity": null,
+  "pts": [
+   {
+    "value": 1500000000.0,
+    "observed_at": "2026-12-02T15:43:23Z"
+   }
+  ]
+ },
+ "it_92e1f95e1a2fc2ba": {
+  "item_id": "it_92e1f95e1a2fc2ba",
+  "source_id": "gn_crypto_hack",
+  "tier": "T3",
+  "org": "gn_crypto_hack",
+  "domain": "web3",
+  "url": "https://news.google.com/rss/articles/CBMigAFBVV95cUxOc09CUHI…",
+  "title": "Bybit Adopts Zero-Trust Model After $1.4B Ether Hack",
+  "text": "Bybit Adopts Zero-Trust Model After $1.4B Ether Hack Wisevoter",
+  "published_at": "2026-12-07T09:26:00Z",
+  "fetched_at": "2026-12-07T09:54:47Z",
+  "eventful": true,
+  "signals": {
+   "exploited": "unclear",
+   "kev": false,
+   "poc": false,
+   "amount_usd": 1400000000.0
+  },
+  "entity": null,
+  "pts": [
+   {
+    "value": 1400000000.0,
+    "observed_at": "2026-12-07T09:26:00Z"
+   }
+  ]
+ },
+ "it_ecee995a156c6bb8": {
+  "item_id": "it_ecee995a156c6bb8",
+  "source_id": "x_security",
+  "tier": "T1",
+  "org": "hypernative",
+  "domain": "web3",
+  "url": "https://x.com/HypernativeLabs/status/2120502099528036493",
+  "title": "Days after the $6.3B Binance hot-wallet drain, a second major exchange had its wallets drained in a similar way. On November 2, Mercado Bitc",
+  "text": "Days after the $6.3B Binance hot-wallet drain, a second major exchange had its wallets drained in a similar way. \n\nOn November 2, Mercado Bitcoin, one of Brazil’s largest exchanges, was drained for about $49M across ten chains. As with Binance, every transfer was a plain, valid signature from the exchange’s own wallets. The atta",
+  "published_at": "2026-11-11T13:01:12Z",
+  "fetched_at": "2026-11-11T13:15:51Z",
+  "eventful": true,
+  "signals": {
+   "exploited": "unclear",
+   "kev": false,
+   "poc": false,
+   "amount_usd": 6300000000.0
+  },
+  "entity": null,
+  "pts": [
+   {
+    "value": 6300000000.0,
+    "observed_at": "2026-11-11T13:01:12Z"
+   }
+  ]
+ },
+ "it_ae0e1174f0129ef0": {
+  "item_id": "it_ae0e1174f0129ef0",
+  "source_id": "w3igg",
+  "tier": "T3",
+  "org": "w3igg",
+  "domain": "web3",
+  "url": "https://web3isgoinggreat.com/single/mercado-bitcoin-halts-withdrawals-after-40-million-hack",
+  "title": "Mercado Bitcoin halts withdrawals after $40 million hack",
+  "text": "Brazil's largest crypto exchange, Mercado Bitcoin, suspended deposits and withdrawals on November 2, citing a security incident. Researchers have estimated the loss at about $49 million, though around $10 million was frozen by centralized stablecoin issuers. The exchange has said it will cover the loss from its own funds. The at",
+  "published_at": "2026-11-21T22:57:52Z",
+  "fetched_at": "2026-11-21T23:14:48Z",
+  "eventful": true,
+  "signals": {
+   "exploited": "unclear",
+   "kev": false,
+   "poc": false,
+   "amount_usd": 40000000.0
+  },
+  "entity": null,
+  "pts": [
+   {
+    "value": 40000000.0,
+    "observed_at": "2026-11-21T22:57:52Z"
+   }
+  ]
+ }
+}

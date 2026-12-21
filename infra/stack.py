@@ -6,6 +6,8 @@ from pathlib import Path
 
 import continuum_stack
 import mitigate_stack
+import model_arns
+import provider_logs
 import relay_names
 from aws_cdk import CfnOutput, CfnResource, Duration, Fn, RemovalPolicy, SecretValue, Stack
 from aws_cdk import aws_apigateway as apigw
@@ -38,6 +40,17 @@ ACCESS_LOG_DAYS = 30        # CloudFront standard logs (they carry reader IPs) a
 RAW_NONCURRENT_DAYS = 30    # raw batches are append-only: a noncurrent version exists only after a delete
 SITE_NONCURRENT_DAYS = 7    # site data is rewritten every cycle: 7 days of history, not months
 CYCLE_MINUTES = 5   # = radar.limits.Limits.CYCLE_MINUTES (tests/test_collect_batching.py); research/17
+# CollectFn, live 2026-12-15…21: 7 Runtime.OutOfMemory in 19,158 runs at 512 MB, peak 495 MB, mean 332 MB — each one a
+# batch of sources skipped for that cycle. 1024 MB = 2× the peak seen; ~$5.2/month more at the same duration
+# (183,465 s of runs a week ≈ 786 k s a month × 0.5 GB more × $0.0000133334 per arm64 GB-s)
+COLLECT_MEMORY_MB = 1024
+# Lambda errors a Task step retries itself (invoke()): one that still ends a cycle is transient — AWS-side or a throttle
+# of the single-writer stations — and pages only when it repeats (CycleFailed); any other error ends a cycle by a crash
+RETRIED_ERRORS = ["Lambda.ServiceException", "Lambda.SdkClientException"]
+THROTTLED_ERRORS = ["Lambda.TooManyRequestsException"]
+# … and LambdaInvoke's own retry (retry_on_service_exceptions, on by default; CDK 2.274 invoke.js)
+CDK_RETRIED_ERRORS = ["Lambda.ClientExecutionTimeoutException", "Lambda.ServiceException", "Lambda.AWSLambdaException",
+                      "Lambda.SdkClientException"]
 # Site CSP (tests/test_site_headers.py): third-party URLs reach the page (feed links, exchange notices) and one missed
 # safeHref was stored XSS (research/action/05 #2). Fitted to the built UI: one external module script, no eval;
 # style 'unsafe-inline' because React style props / the radar's injected <style> are inline; data: images = the
@@ -63,6 +76,7 @@ DNS_READ_ACTIONS = ["ListFirewallDomainLists", "ListFirewallDomains", "ListFirew
 CN_ACTIONS = ["CreateCodeFinding", "CreateCodeScan", "CreateEnvironment", "CreateIntegration", "GetCodeFinding",
               "GetCodeIssue", "GetCodeIssueArtifact", "GetCodeScan", "GetEnvironment", "ListCodeFindings",
               "ListCodeIssueArtifacts", "ListCodeScans", "ListEnvironments", "ListIntegrations", "UpdateEnvironment"]
+
 
 
 class RadarStack(Stack):
@@ -108,6 +122,15 @@ class RadarStack(Stack):
         # which commit is live: `aws lambda get-function-configuration` answers it (scripts/verify.sh checks it is HEAD)
         env = {"TABLE": table.table_name, "RAW_BUCKET": raw.bucket_name, "SITE_BUCKET": site.bucket_name,
                "RADAR_COMMIT": self.node.try_get_context("commit") or "unknown"}
+        # the model of each tier, chosen at deploy (`-c model_profile=…` or `-c brief_model=… -c fast_model=…`; unset ⇒
+        # radar.llm's defaults).
+        # Every function gets it: Analyze calls the models, Publish reads the daily caps by model id (#/ops)
+        # `-c model_profile=claude|claude-lite|gpt|gpt-kimi` picks a measured pair (infra/model_arns.PROFILES); a tier
+        # given explicitly overrides it
+        brief, fast = model_arns.resolve(self.node.try_get_context("model_profile"), self.node.try_get_context("brief_model"),
+                                         self.node.try_get_context("fast_model"))
+        models = {"RADAR_MODEL_BRIEF": brief, "RADAR_MODEL_FAST": fast}
+        env.update({k: v for k, v in models.items() if v})
 
         def fn(name: str, handler: str, timeout_s: int, memory: int = 512, write_keys: list[str] | None = None,
                **extra) -> lambda_.Function:
@@ -140,6 +163,7 @@ class RadarStack(Stack):
             f"arn:aws:states:{self.region}:{self.account}:execution:Cycle*:*"]))
         # the station that reads untrusted feed content can write only source-state rows (R5.4)
         collect_fn = fn("CollectFn", "collect_batch", 180, write_keys=COLLECT_WRITE_KEYS)
+        collect_fn.node.default_child.memory_size = COLLECT_MEMORY_MB   # not fn(memory=): that line is pinned (test_iam_scope)
         collect_fn.add_environment("SECRET_ARN", secret.secret_arn)
         # the egress relays (infra/relay_stack.py, one per Region in relay_names order): feeds the Tokyo egress cannot
         # reach; tried in this order by fetch.relay_get; invoke-only, on exactly these functions
@@ -152,7 +176,9 @@ class RadarStack(Stack):
         process_fn = fn("ProcessFn", "process", 600, memory=1024, reserved_concurrent_executions=1)
         raw.grant_read(process_fn)
         # analyst station: Bedrock Claude via global cross-region inference profiles (research/05 ②)
-        analyze_fn = fn("AnalyzeFn", "analyze_events", 600, memory=512, reserved_concurrent_executions=1)
+        # 1769 MB = one full vCPU (512 MB ≈ 0.3): the run is CPU and reads, not model calls — 53 runs on 12-09 averaged
+        # 130 s with ~25 s of model calls; peak memory 367 MB of 512 (2026-12-09)
+        analyze_fn = fn("AnalyzeFn", "analyze_events", 600, memory=1769, reserved_concurrent_executions=1)
         # R12: a read-only fine-grained GitHub token (public data only) for the GHSA → CVE lookup (radar.ghsa_alias).
         # CDK creates a placeholder; the value is put out of band (scripts/set-ghsa-token.sh), never in the template.
         ghsa_token = sm.Secret(self, "GhsaLookupToken", description="security-radar: read-only GitHub token (GHSA → CVE lookup)",
@@ -162,7 +188,7 @@ class RadarStack(Stack):
         analyze_fn.add_to_role_policy(iam.PolicyStatement(
             actions=["bedrock:InvokeModel", "bedrock:Converse"],
             resources=[f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/global.anthropic.claude-*",
-                       "arn:aws:bedrock:*::foundation-model/anthropic.claude-*"]))
+                       "arn:aws:bedrock:*::foundation-model/anthropic.claude-*", *model_arns.bedrock_model_arns(self.region, self.account, models.values())]))
         publish_fn = fn("PublishFn", "publish_site", 300, memory=1769)   # 1769 MB = one full vCPU: page building is CPU-bound (2026-11-11)
         site.grant_put(publish_fn, "data/*")             # site data only: index.html and the JS bundle are deploy-time (R5.4)
         site.grant_read(publish_fn, "data/search/*")     # search shards are merged, not rebuilt (radar.search)
@@ -249,7 +275,9 @@ class RadarStack(Stack):
 
         # mitigate station (M3): WAF virtual patches on radar-owned web ACLs (infra/mitigate_stack.py), staged in Count;
         # a human promotes to Block (scripts/promote.py). Own role: the respond role never gets WAF write.
-        mitigate_fn = fn("MitigateFn", "mitigate_events", 300, memory=512, reserved_concurrent_executions=1)
+        # 1024 MB: the run cache holds the 30-day window's reports (25 k on 2026-12-08) — peak 420 MB of 512, 18 % left; also
+        # twice the CPU. 1024 MB × ~70 s (after v1.6.46) is half the GB-s of the old 512 MB × 300 s timeouts
+        mitigate_fn = fn("MitigateFn", "mitigate_events", 300, memory=1024, reserved_concurrent_executions=1)
         demo_acl = mitigate_stack.demo_acl_name(stage)
         mitigate_fn.add_environment("MITIGATE_WEB_ACLS", json.dumps(
             {t: {"name": demo_acl, "scope": "CLOUDFRONT"} for t in ("demo-shop", "wp-storefront")}))
@@ -310,11 +338,11 @@ class RadarStack(Stack):
 
         def invoke(name: str, f: lambda_.Function, **extra) -> tasks.LambdaInvoke:
             t = tasks.LambdaInvoke(self, name, lambda_function=f, payload_response_only=True, **extra)
-            t.add_retry(errors=["Lambda.ServiceException", "Lambda.SdkClientException"],
+            t.add_retry(errors=RETRIED_ERRORS,
                         max_attempts=3, backoff_rate=2, interval=Duration.seconds(5))
             # the single-writer stations run with reserved concurrency 1: an overlapping cycle (5-min rate, or a manual
             # full publish) is throttled — it waits for the other run (~15 s) instead of failing (live 2026-11-10 00:50)
-            t.add_retry(errors=["Lambda.TooManyRequestsException"], max_attempts=6, backoff_rate=2,
+            t.add_retry(errors=THROTTLED_ERRORS, max_attempts=6, backoff_rate=2,
                         interval=Duration.seconds(15))
             return t
 
@@ -413,11 +441,38 @@ class RadarStack(Stack):
               missing=cw.TreatMissingData.BREACHING)
         alarm("CycleFailed", "2 or more cycles failed in 30 minutes",
               machine.metric_failed(period=Duration.minutes(30), statistic="Sum"), 2)
+        # one cycle that ended by a crash pages at once (live 2026-12-20 06:09Z: Publish segfaulted, Runtime.ExitError —
+        # one failed execution, CycleFailed stayed green). Every cycle is the same full chain (one 5-minute rule): what
+        # tells a transient failure from a defect is the error, not the cycle. 30 days to 12-21: 2 of 8,862 executions
+        # failed, neither with a retried error ⇒ this would have paged twice and CycleFailed never
+        transient = sorted({*RETRIED_ERRORS, *THROTTLED_ERRORS, *CDK_RETRIED_ERRORS})
+        not_transient = " && ".join(f'$.details.error != "{e}"' for e in transient)
+        alarm("CycleCrashed", "a cycle failed with an error that is not a retried Lambda service error or throttle",
+              log_metric("CycleCrashed", cycle_logs, logs.FilterPattern.literal(
+                  f'{{ $.type = "ExecutionFailed" && {not_transient} }}'), 30), 1)
+        # a Collect batch that crashed is caught (CollectFailed, a Pass) and the cycle succeeds with that batch's sources
+        # skipped — live 2026-12-15…21: 7 OOM kills, no alarm. Each one pages; the 7 days before the fix had 7
+        alarm("CollectSkipped", "a batch of sources was skipped: its Collect run crashed (caught, the cycle went on)",
+              log_metric("CollectSkipped", cycle_logs, logs.FilterPattern.literal(
+                  '{ $.type = "PassStateEntered" && $.details.name = "CollectFailed" }'), 30), 1)
         alarm("CycleTimedOut", "a cycle hit the state machine timeout",
               machine.metric_timed_out(period=Duration.minutes(30), statistic="Sum"), 1)
         # an event changed shape within one cycle (radar.anomaly; the process station logs `degraded: event_anomaly`)
         alarm("EventAnomaly", "an event changed shape within one cycle — see #/ops",
               log_metric("EventAnomaly", process_fn.log_group, logs.FilterPattern.literal('"event_anomaly"'), 5), 1)
+        # a feed failing every run for SOURCE_DEAD_DAYS (publish.announce_dead logs `degraded: source_dead` once per
+        # failure streak; live 12-21: six feeds failing 17–37 days, never alarmed). First deploy: the six at once
+        alarm("SourceDead", "a source has failed every run for 7 days (see #/ops)",
+              log_metric("SourceDead", publish_fn.log_group, logs.FilterPattern.literal('"source_dead"'), 5), 1)
+        # a single-writer station that keeps failing (a Lambda timeout counts as an error). Live 2026-12-08: Mitigate
+        # timed out 3 → 16 → 39 → 56 → 78 times a day (12-03 … 12-07) — the step's failure is caught, so no cycle failed
+        # and no alarm fired, while its ledger went hours stale. Baseline: every other station 0 errors in those 7 days.
+        # Plan and Collect too (2026-12-21: neither had one; Collect's 7 OOM kills in 7 days went unheard)
+        for station, station_fn in (("Plan", plan_fn), ("Collect", collect_fn),
+                                    ("Process", process_fn), ("Analyze", analyze_fn), ("Publish", publish_fn),
+                                    ("Respond", respond_fn), ("Notify", notify_fn), ("Mitigate", mitigate_fn)):
+            alarm(f"{station}FnErrors", f"the {station} station failed 3 or more times in 6 hours (a timeout counts)",
+                  station_fn.metric_errors(period=Duration.hours(6), statistic="Sum"), 3)
         # the last hop itself: an alert that could not be delivered
         alarm("AlertFnErrors", "an alarm could not be delivered to the owner",
               alert_fn.metric_errors(period=Duration.minutes(30), statistic="Sum"), 1)
@@ -562,5 +617,7 @@ class RadarStack(Stack):
                      "AgentSpaceId": space.get_att("AgentSpaceId").to_string(),
                      "RequirementPackId": pack.get_att("PackId").to_string(), "ContinuumBucketName": cn_bucket,
                      "ApiUserPoolId": api_users.user_pool_id,
+                     "Region": self.region,   # radar.region reads it back: a new shell reaches this deployment
                      "ApiTokenUrl": f"https://{api_domain.domain_name}.auth.{self.region}.amazoncognito.com/oauth2/token"}.items():
             CfnOutput(self, k, value=v)
+        provider_logs.keep(self)   # last: CDK's own handlers (BucketDeployment, default-SG restriction) get a retention

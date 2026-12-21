@@ -30,6 +30,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 from radar import cloudstack, fetch, p0class, products, timeutil, wallets
@@ -232,6 +233,8 @@ def view(row: dict[str, Any], has_waf_pack: bool, prs: list[str] | None = None) 
     prod = products.match(row.get("title") or "", list(row.get("entities") or []))
     return {"event_id": row["event_id"], "title": row["title"], "severity": row["severity"], "domain": row["domain"],
             "level": row.get("level"), "level_reason": row.get("level_reason") or "", "summary": row.get("summary") or "",
+            "p0_path": row.get("p0_path"),     # which rule made it P0 (P0_PATHS); absent on rows published before it
+            "independent_sources": int(row.get("independent_sources") or 0),
             "first_seen": row.get("first_seen"), "last_updated": row.get("last_updated"),
             "cves": list(row.get("cves") or []), "ghsas": list(row.get("ghsas") or []), "chains": list(row.get("chains") or []),
             "entities": list(row.get("entities") or []), "vendors": list(row.get("entities") or []), "products": [prod.product_id] if prod else [],
@@ -375,6 +378,8 @@ def p0_parts(v: dict[str, Any], link: str) -> dict[str, Any]:
     # 2026-11-16: every notice says when it was first reported)
     first = first_label(v)
     when = [f"🕐 首报 {first}" if first else "🕐 首报时间未知"]
+    if v.get("why_now"):          # a late P0 says why it is being pushed now (why_now)
+        when.append(f"⏫ {v['why_now']}")
     if not web3 and v.get("aws_fix_line"):     # Neo 2026-11-18: AWS's own fix status, highlighted (radar.awsfix)
         facts_tail = [v["aws_fix_line"]]
     else:
@@ -422,6 +427,138 @@ def trim_summary(summary: str, title: str) -> str:
 AWS_FIX_PREFIX = "https://explore.alas.aws.amazon.com/"     # the one external link a P0 notice may carry (radar.awsfix)
 
 
+# what made an event P0 when it became P0 long after its first report, read from its timeline (why_now)
+_WHY = (("exploitation_change", "poc", "新出现公开 PoC"), ("exploitation_change", "reported", "出现在野利用报道"),
+        ("exploitation_change", "confirmed", "已证实被利用"), ("level_change", "V2", "获得多方互证"),
+        ("level_change", "V3", "获得厂商 / 机构确认"), ("amount_change", None, "损失金额更新"), ("merged", None, "并入了另一起报道"))
+
+# Why an event is P0 when a rule path made it so (Event.p0_path, published on the summary row — see the report of
+# decision 2026-12-21 for the field). Plain words only: never the radar's grading terms (level_reason, tiers, path names).
+# An unknown code says nothing rather than something internal.
+P0_PATHS = {
+    "critical_reporters": f"严重漏洞，已有 {Limits.P0_PATH_A_REPORTERS} 个以上独立来源报道",
+    "critical_fresh_exploit": "严重漏洞，已出现公开利用",
+    "cloud_code_exec": "云组件代码执行漏洞，已有公开利用",
+    "host_root_escape": "内核 / 容器 / 虚拟化层可提权或逃逸，已有公开利用",
+    "registered_critical": "新登记的严重 CVE，涉及重点产品",
+    "exploited_confirmed": "已确认在野利用",
+    "exploited_reported": "多方报道在野利用",
+    "web3_loss": "损失金额达到 P0 线，且多方互证",
+}
+RULE_PATHS = frozenset({"critical_reporters", "critical_fresh_exploit", "cloud_code_exec", "host_root_escape",
+                        "registered_critical"})
+
+
+def p0_path_of(timeline: list[dict[str, Any]]) -> str | None:
+    """The `path` the pipeline wrote on the event's last change to P0 (or its creation at P0); None when it wrote none
+    (an entry from before 2026-12-21)."""
+    p0 = [t for t in timeline if (t.get("kind") == "severity_change" and t.get("to") == "P0") or t.get("kind") == "created"]
+    path = p0[-1].get("path") if p0 else None
+    return path if isinstance(path, str) else None
+
+
+def path_label(path: Any) -> str | None:
+    return P0_PATHS.get(path) if isinstance(path, str) else None
+
+
+def why_now(timeline: list[dict[str, Any]], first_seen: str | None, path: str | None = None,
+            domain: str | None = None) -> str | None:
+    """「首报 6 天后升为 P0：新出现公开 PoC」 — for an event that became P0 at least Limits.NOTIFY_LATE_P0_HOURS after
+    its first report; None otherwise. Anchored on the timeline's last change to P0 (the radar's own time; Event.escalated_at
+    is the evidence's time and can be hours earlier — the first version of this function looked an hour before it and
+    found no reason on 65 of 65 live late pushes), the reason is what changed in that same run (±1 h). Live 2026-12-08
+    review of 113 pushes in 21 days: the median story was 39 h old when pushed; 71 late ones went out when a PoC
+    repository appeared on sploitus days or weeks after the CVE, and the notice said only 「首报 <date>」."""
+    p0 = [t for t in timeline if t.get("kind") == "severity_change" and t.get("to") == "P0"]
+    fs, ba = timeutil.parse(first_seen), timeutil.parse(p0[-1].get("at") if p0 else None)
+    if not (fs and ba) or (ba - fs).total_seconds() < Limits.NOTIFY_LATE_P0_HOURS * 3600:
+        return None
+    lo, hi = timeutil.iso(ba - timedelta(hours=1)), timeutil.iso(ba + timedelta(hours=1))
+    near = [t for t in timeline if lo <= (t.get("at") or "") <= hi]
+    # a theft's exploitation follows its verification level (pipeline._exploitation): 「已证实被利用」 for a web3 event
+    # restates the level change, live 2026-12-21 「已证实被利用、损失金额更新」 on a merge — the level says it truthfully
+    reasons = [label for kind, to, label in _WHY
+               if not (domain == "web3" and kind == "exploitation_change")
+               and any(t.get("kind") == kind and (to is None or t.get("to") == to) for t in near)]
+    days = (ba - fs).total_seconds() / 86400
+    age = f"{days:.0f} 天" if days >= 1.5 else f"{(ba - fs).total_seconds() / 3600:.0f} 小时"
+    rule = path_label(path)
+    if not reasons:
+        # nothing came in that run: the same reports were judged again under a new rule (live 12-08 review: 11 events
+        # became P0 in the same minute, 11-20 17:53 UTC — the v1.6.6 deploy — and one at the v1.6.20 deploy). When the
+        # event says which rule made it P0, that is the reason (live 12-21: a path-C P0 read 「判定规则更新后重判」)
+        fresh = any(t.get("kind") == "item_added" for t in near)
+        if rule:     # the event says which rule made it P0
+            return f"首报 {age}后升为 P0：" + rule
+        return f"首报 {age}后升为 P0：" + ("新增独立报道" if fresh else "判定规则更新后重判")
+    # a rule path is added to what changed (the change alone — 「新出现公开 PoC」 — does not say why that is a P0);
+    # an exploitation or loss path is what the change already says
+    extra = f"；{rule}" if rule and path in RULE_PATHS else ""
+    return f"首报 {age}后升为 P0：" + "、".join(reasons[:2]) + extra
+
+
+_JOINED = ("merged", "repaired")    # timeline kinds that change WHICH reports an event is, not what a report says
+
+
+def _p0_run(timeline: list[dict[str, Any]], first_seen: str | None) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+    """(the last change to P0, the entries of its run ±1 h — why_now's window) when that change came at least
+    Limits.NOTIFY_OLD_STORY_DAYS after the first report; None otherwise (a P0 of a young story is never questioned).
+    Called for a P0 event only: one with no change to P0 was P0 when it was created — a repair that moved old reports
+    into a new event (radar.moves) writes `created` and `repaired`, no severity change — so its creation is the change."""
+    p0 = [t for t in timeline if t.get("kind") == "severity_change" and t.get("to") == "P0"] or \
+        [t for t in timeline if t.get("kind") == "created"][:1]
+    change = p0[-1] if p0 else {}
+    fs, ba = timeutil.parse(first_seen), timeutil.parse(change.get("at"))
+    if not (fs and ba) or ba - fs < timedelta(days=Limits.NOTIFY_OLD_STORY_DAYS):
+        return None
+    lo, hi = timeutil.iso(ba - timedelta(hours=1)), timeutil.iso(ba + timedelta(hours=1))
+    return change, [t for t in timeline if lo <= (t.get("at") or "") <= hi]
+
+
+def evidence_to_read(timeline: list[dict[str, Any]], first_seen: str | None, domain: str | None) -> list[str]:
+    """The reports p0_cause needs to see: a vulnerability's late P0 whose run also merged or repaired — the report that
+    raised its exploitation in that run may be a KEV entry or an exploitation report of its own (new evidence)."""
+    run = _p0_run(timeline, first_seen)
+    if run is None or domain != "vuln" or not any(t.get("kind") in _JOINED for t in run[1]):
+        return []
+    return sorted({t["item_id"] for t in run[1] if t.get("kind") == "exploitation_change"
+                   and t.get("to") in ("reported", "confirmed") and t.get("item_id")})
+
+
+def fresh_evidence(published_at: str | None, signals: dict[str, Any], p0_at: str | None) -> bool:
+    """A report that itself says exploited (a KEV entry, an exploitation report) and was published at most
+    Limits.NOTIFY_FRESH_EVIDENCE_HOURS before the change to P0 — not a weeks-old KEV entry a merge brought in (11-18)."""
+    pub, at = timeutil.parse(published_at), timeutil.parse(p0_at)
+    said = bool(signals.get("kev")) or signals.get("exploited") == "yes"
+    if pub is None or at is None:     # an undated report or change proves nothing fresh
+        return False
+    return said and at - pub <= timedelta(hours=Limits.NOTIFY_FRESH_EVIDENCE_HOURS)
+
+
+def p0_cause(timeline: list[dict[str, Any]], first_seen: str | None, domain: str | None,
+             evidence: dict[str, bool] | None = None) -> str | None:
+    """Why an old story is P0 now when no new report raised it: "merged" / "repaired" (its run joined or moved reports),
+    "recompute" (the change carries no report: the same reports judged again — a rule change, a refresh); None = a P0
+    a new report raised, or a young story. `evidence`: item id → fresh_evidence, for the ids evidence_to_read named.
+    Decision 2026-12-21: a bucket event first reported 52 days earlier became P0 in the run that merged the old theft
+    into it, and went out as a new P0 「首报 52 天后升为 P0：已证实被利用、损失金额更新」."""
+    run = _p0_run(timeline, first_seen)
+    if run is None:
+        return None
+    change, near = run
+    if change.get("by") == "onchain":     # proof read on chain (a pipeline mark, when present): new evidence
+        return None
+    joined = [t for t in near if t.get("kind") in _JOINED]
+    if joined:
+        if domain == "vuln" and any((evidence or {}).get(t.get("item_id") or "") for t in near
+                                    if t.get("kind") == "exploitation_change" and t.get("to") in ("reported", "confirmed")):
+            return None       # the run's own report says exploited, freshly: a genuine late escalation that also merged
+        return str(joined[0]["kind"])
+    if change.get("item_id") is None:
+        return "recompute"
+    return None
+
+
 def first_label(v: dict[str, Any]) -> str | None:
     """「2026-11-17 18:22（UTC+8）」, or 「2026-11-17（来源只给日期）」 when the first report gave only a day — never a
     made-up 08:00 (live 2026-11-18: Puppet's KEV entry 「2026-11-17」 was announced as 首报 08:00)."""
@@ -446,7 +583,7 @@ def id_line(v: dict[str, Any], head: str) -> str | None:
         return "🧩 " + ", ".join(cves[:3]) + (f" 等 {len(cves)} 个" if len(cves) > 3 else "") + tail
     if ghsas:
         return f"🧩 {ghsas[0]}（CVE 待分配）"
-    return None
+    return "🧩 尚无 CVE 编号"      # only a cve_pending notice gets this far without one (gate G10)
 
 
 def p0_text(parts: dict[str, Any]) -> str:
@@ -461,10 +598,12 @@ def p0_text(parts: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def gate(m: dict[str, Any], v: dict[str, Any], site_url: str, recent: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def gate(m: dict[str, Any], v: dict[str, Any], site_url: str, recent: list[dict[str, Any]],
+         now: str | None = None) -> list[dict[str, Any]]:
     """The send gate of a P0 notice (Neo 2026-11-16: the Slack path must be a harness). Every rule is a check on the
     message itself, made right before the send; any problem ⇒ not sent, recorded with its code (notify_station).
-    `recent` = the P0s this subscription already sent within Limits.NOTIFY_P0_DEDUP_HOURS (other events)."""
+    `recent` = the P0 ledger of this subscription (ledger_entry rows); `now` = this run's time (same_story reads the
+    window from it; None: the caller already cut the ledger to the window)."""
     if m.get("kind") != "p0":
         return []
     p, out = m.get("parts") or {}, []
@@ -493,28 +632,97 @@ def gate(m: dict[str, Any], v: dict[str, Any], site_url: str, recent: list[dict[
     # to push; a vulnerability notice that names no CVE says nothing a reader can act on (「CISA Adds Four Known
     # Exploited Vulnerabilities」, 「We added 4 CVEs …」). Both can resolve — a report with a time, a CVE attached — so
     # they HOLD the notice (HOLD_CODES: not recorded, checked again next run), unlike the rules above.
-    if timeutil.day_only(v.get("first_seen")):                                                      # G9
-        bad("first_report_day_only", "the first report gives only a day, not a time", v.get("first_seen"), "a time of day")
-    if v.get("domain") == "vuln" and not v.get("cves") and not v.get("ghsas"):                      # G10
-        # a GitHub advisory id is an identifier too (Neo 11-19: Ruby2Shell, GHSA only, was held ~1 h 50 min until a
-        # source revised its title to the CVE); when the CVE comes, the notice is edited (the 🧩 line changes)
-        bad("no_cve", "a vulnerability notice that names no CVE or GitHub advisory", [], ">= 1 CVE or GHSA")
+    # Health sweep 2026-12-21: both held exploited P0s for days (an exploited SAP NetWeaver flaw from 3 sources, 3 days
+    # on no_cve; a web3 theft on a day-only first report). Behind two Limits switches, off until the owner decides: a
+    # hold is bounded (Limits.NOTIFY_HOLD_MAX_HOURS after the event became what it is) for a day-only report — the notice says 「来源只给日期」 — and an exploited CVE-less flaw that
+    # stands on its own (cve_pending) goes out saying it has no CVE yet. Catalog announcements stay held (R9.6 / G10).
+    if timeutil.day_only(v.get("first_seen")):                                                      # G9  # noqa: SIM102 — nested: the rule's own line stays one
+        if not waited(v, now):
+            bad("first_report_day_only", "the first report gives only a day, not a time", v.get("first_seen"), "a time of day")
+    if v.get("domain") == "vuln" and not v.get("cves") and not v.get("ghsas"):                      # G10  # noqa: SIM102
+        if not cve_pending(v):
+            # a GitHub advisory id is an identifier too (Neo 11-19: Ruby2Shell, GHSA only, was held ~1 h 50 min until a
+            # source revised its title to the CVE); when the CVE comes, the notice is edited (the 🧩 line changes)
+            bad("no_cve", "a vulnerability notice that names no CVE or GitHub advisory", [], ">= 1 CVE or GHSA")
     if len(m.get("text") or "") > Limits.NOTIFY_P0_MAX_CHARS:
         bad("too_long", "the notice is longer than one screen line block", len(m.get("text") or ""), Limits.NOTIFY_P0_MAX_CHARS)
-    cves, names = set(v.get("cves") or []), {n.lower() for n in (v.get("entities") or []) if len(n) >= 3}   # G3
-    for r in recent:
-        if r.get("e") == v.get("event_id"):
-            continue
-        same = (cves & set(r.get("cves") or [])) or (names & set(r.get("names") or []))
-        if same:
-            bad("duplicate_p0", f"a P0 for the same {'CVE' if cves & set(r.get('cves') or []) else 'victim'} was sent "
-                f"within {Limits.NOTIFY_P0_DEDUP_HOURS} h", sorted(same)[:3], r.get("e"))
-            break
+    if (r := same_story(v, recent, now)) is not None:                                              # G3
+        bad("duplicate_p0", r[1], r[2], r[0])
+    if v.get("p0_cause"):                                                                           # G11
+        # decision 2026-12-21: an old story raised by a merge / repair / recompute is not news. HELD, not recorded:
+        # checked again every run, so a later report that raises it on its own (a new change to P0) is still sent
+        bad("old_story_not_new", "the event's first report is old and no new report made it P0",
+            v["p0_cause"], f"a new report raising it, or first report < {Limits.NOTIFY_OLD_STORY_DAYS} days old")
     return out
 
 
+STORY_DOMAINS = ("web3", "incident")   # a victim name identifies the story (a vulnerability's vendor name does not)
+
+
+def same_story(v: dict[str, Any], ledger: list[dict[str, Any]], now: str | None = None) -> tuple[Any, str, Any] | None:
+    """(the ledger event, why, what matched) when this subscription was already sent this story as a P0 under another
+    event id; None otherwise. `now` None: every entry counts as recent (a caller that filtered the window itself).
+    - a shared CVE within Limits.NOTIFY_P0_DEDUP_HOURS; past it, at any age the ledger covers, when this event names no
+      CVE that notice did not: a flaw is its identifier (decision 2026-12-21; was 72 h only);
+    - the same victim within Limits.NOTIFY_P0_DEDUP_HOURS (a burst of reports of one theft);
+    - the same victim at any age when both are thefts / incidents and this event's first report is not later than that
+      send: the story was already known when the channel was told (live 12-21: a theft first reported 10-29, told on 12-01,
+      announced again on 12-21). A second, later incident of the same victim starts after the send — it is news."""
+    cves, names = set(v.get("cves") or []), {n.lower() for n in (v.get("entities") or []) if len(n) >= 3}
+    t_now = timeutil.parse(now) if now else None
+    since = timeutil.iso(t_now - timedelta(hours=Limits.NOTIFY_P0_DEDUP_HOURS)) if t_now else ""
+    first = v.get("first_seen") or ""
+    for r in ledger:
+        if r.get("e") == v.get("event_id"):
+            continue
+        same = (cves & set(r.get("cves") or [])) or (names & set(r.get("names") or []))
+        if not same:
+            continue
+        recent = (r.get("at") or "") >= since
+        told = set(r.get("cves") or [])
+        if cves & told:
+            # past the window, only when every CVE of this event was in that notice: an advisory lends CVEs to events
+            # (ev.cves ⊇ core_cves) — replay 2026-12-21: a .NET event that later held a lent Azure CVE is not that story
+            if recent or cves <= told:
+                return r.get("e"), "a P0 for the same CVE was already sent", sorted(cves & told)[:3]
+            if not (same := names & set(r.get("names") or [])):
+                continue
+        if recent:
+            return r.get("e"), f"a P0 for the same victim was sent within {Limits.NOTIFY_P0_DEDUP_HOURS} h", sorted(same)[:3]
+        if v.get("domain") in STORY_DOMAINS and r.get("d") in STORY_DOMAINS and first and first <= (r.get("at") or ""):
+            return r.get("e"), "a P0 for the same victim was already sent, and this story was first reported before it", \
+                sorted(same)[:3]
+    return None
+
+
+def waited(v: dict[str, Any], now: str | None) -> bool:
+    """The hold of a day-only first report has lasted Limits.NOTIFY_HOLD_MAX_HOURS since the event became what it is
+    (became_at: its first report or its last escalation). `now` None: never (a caller without a clock holds). Off
+    (Limits.NOTIFY_DAY_ONLY_HOLD_BOUNDED, the default until the owner decides): never — held as on 11-19."""
+    if not Limits.NOTIFY_DAY_ONLY_HOLD_BOUNDED:
+        return False
+    at, t = timeutil.parse(v.get("became_at") or v.get("first_seen")), timeutil.parse(now)
+    if at is None or t is None:
+        return False
+    return t - at >= timedelta(hours=Limits.NOTIFY_HOLD_MAX_HOURS)
+
+
+def cve_pending(v: dict[str, Any]) -> bool:
+    """A vulnerability P0 without an identifier that still says something a reader can act on: exploitation reported or
+    confirmed, and either ≥ Limits.NOTIFY_NO_CVE_MIN_SOURCES independent sources or a vendor / agency confirmation
+    (level V3+, e.g. a national CERT's advisory) — and not a catalog announcement (「CISA Adds Four Known Exploited
+    Vulnerabilities」, what G10 was made for; the pipeline also keeps those at P2, R9.6). Off (Limits.NOTIFY_NO_CVE_RELIEF,
+    the default until the owner decides): never — every CVE-less vulnerability P0 is held as on 11-19."""
+    if not Limits.NOTIFY_NO_CVE_RELIEF:
+        return False
+    from radar.pipeline import LIST_ANNOUNCE_RE  # local: only a CVE-less vulnerability P0 needs it
+    if v.get("domain") != "vuln" or v.get("exploitation") not in ("reported", "confirmed") or LIST_ANNOUNCE_RE.search(v.get("title") or ""):
+        return False
+    return int(v.get("independent_sources") or 0) >= Limits.NOTIFY_NO_CVE_MIN_SOURCES or v.get("level") in CONFIRMED
+
+
 # gate codes that can resolve by themselves: the notice is held (checked again every run), never marked as handled
-HOLD_CODES = frozenset({"first_report_day_only", "no_cve"})
+HOLD_CODES = frozenset({"first_report_day_only", "no_cve", "old_story_not_new"})
 
 
 def held(problems: list[dict[str, Any]]) -> bool:
@@ -523,9 +731,22 @@ def held(problems: list[dict[str, Any]]) -> bool:
 
 
 def ledger_entry(v: dict[str, Any], at: str) -> dict[str, Any]:
-    """What the duplicate rule (gate G3) remembers of a sent P0: its CVEs and its victim names, never free text."""
+    """What the duplicate rule (gate G3, same_story) remembers of a sent P0: its CVEs, its victim names and its domain
+    (`d`) — never free text. `d` since decision 2026-12-21; an older row lacks it (notify_station.enrich reads it, and
+    the names, from the event when it still exists)."""
     return {"e": v.get("event_id"), "at": at, "cves": sorted(v.get("cves") or [])[:20],
-            "names": sorted({n.lower() for n in (v.get("entities") or []) if len(n) >= 3})[:20]}
+            "names": sorted({n.lower() for n in (v.get("entities") or []) if len(n) >= 3})[:20],
+            "d": v.get("domain")}
+
+
+def ledger_add(ledger: list[dict[str, Any]], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ledger with one more sent P0: oldest send first, at most Limits.NOTIFY_P0_LEDGER_MAX rows and within
+    Limits.NOTIFY_STATE_ROW_MAX_BYTES — the OLDEST sends are forgotten first. (Before 2026-12-21 the 72-hour window was
+    put in front and the front cut: at the cap a recent send was dropped and the oldest ones were kept for ever.)"""
+    rows = sorted([*ledger, entry], key=lambda r: r.get("at") or "")[-Limits.NOTIFY_P0_LEDGER_MAX:]
+    while len(rows) > 1 and len(json.dumps({"rows": rows}).encode()) > Limits.NOTIFY_STATE_ROW_MAX_BYTES:
+        rows = rows[1:]
+    return rows
 
 
 def slack_p0(parts: dict[str, Any]) -> str:
@@ -599,6 +820,36 @@ def record(sent: dict[str, Any], key: str, thread: str | None, also: list[str] |
     """`also`: facts the message itself states (notify.standing) — recorded with it, never sent on their own."""
     keys = list(dict.fromkeys([*(sent.get("keys") or []), key, *(also or [])]))
     return {**sent, "keys": keys, "thread": sent.get("thread") or thread}
+
+
+def story(v: dict[str, Any]) -> dict[str, Any]:
+    """What a P0 notice was about, kept on its row (`story`) when it is sent: the event it was sent for and that event's
+    victim names (ledger_entry's rule). A row the station carries to a merge survivor keeps the story its thread tells."""
+    return {"e": v.get("event_id"), "names": ledger_entry(v, "")["names"]}
+
+
+def thread_tells(row: dict[str, Any], v: dict[str, Any]) -> bool:
+    """Does the thread on `row` tell this event's story? Judged only from what the row stores: a row without a `story`,
+    or one without victim names (rows written before 12-22; a vulnerability's), cannot tell otherwise — True. A story
+    none of whose victim names the event still names (a victim of its, a word of its title) is another one. Live 12-21:
+    CyberConnect's Lark row held the thread of an XMR1 / Wagyu notice sent under an event merged into it on 11-22 — had
+    CyberConnect become P0 again, its updates would have gone into that thread."""
+    names = (row.get("story") or {}).get("names") or []
+    if not names:
+        return True
+    now = {n.lower() for n in v.get("entities") or [] if len(n) >= 3}
+    title = (v.get("title") or "").lower()
+    return any(n in title or any(n in m or m in n for m in now) for n in names)
+
+
+def detach(row: dict[str, Any], v: dict[str, Any] | None, at: str, why: str) -> dict[str, Any]:
+    """The row with its thread let go: the next message opens a new thread (record() then keeps that one), the old
+    notice is never edited again (notify_station.follow skips a `detached` row). What it said (keys) stays, so nothing
+    is announced twice. `v` None (a repair, which has no event view): the row keeps no story — the new thread is the
+    event's own, and an old story left on it would detach every later message again."""
+    return {**{k: x for k, x in row.items() if k not in ("thread", "story")}, "thread": None,
+            **({"story": story(v)} if v is not None else {}),
+            "detached": {"at": at, "why": why, "story": row.get("story"), "thread_was": bool(row.get("thread"))}}
 
 
 # ---------------------------------------------------------------- adapters (network)

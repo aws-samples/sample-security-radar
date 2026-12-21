@@ -76,12 +76,16 @@ def test_one_bulletin_does_not_merge_stories_first_reported_half_a_year_apart():
 
 
 def test_the_time_gap_rule_is_about_the_first_reports():
-    def ev(first):
+    def ev(first, cves=("CVE-2026-1",)):
         return Event(event_id=first, domain="vuln", title="t", first_seen=first, last_updated=first, item_ids=[], keys=[],
-                     cves=["CVE-2026-1"])
+                     cves=list(cves))
     assert pipeline._different_stories(ev("2025-06-10T00:00:00Z"), ev("2026-11-10T00:00:00Z"), {"CVE-2026-1"})
-    assert not pipeline._different_stories(ev("2026-09-10T00:00:00Z"), ev("2026-11-10T00:00:00Z"), {"CVE-2026-1"})
-    assert Limits.MERGE_MAX_FIRST_GAP_DAYS == 180
+    assert not pipeline._different_stories(ev("2026-10-10T00:00:00Z"), ev("2026-11-10T00:00:00Z"), {"CVE-2026-1"})
+    # v1.6.34: two CVE events two months apart are two stories even when they share a CVE — they share one only because a
+    # multi-CVE report lent it (the vCenter merge, 12-05 / 12-07); events found by name keep the half-year gap
+    assert pipeline._different_stories(ev("2026-09-10T00:00:00Z"), ev("2026-11-10T00:00:00Z"), {"CVE-2026-1"})
+    assert not pipeline._different_stories(ev("2026-09-10T00:00:00Z", ()), ev("2026-11-10T00:00:00Z", ()), set())
+    assert Limits.MERGE_MAX_FIRST_GAP_DAYS == 180 and Limits.MERGE_MAX_CHAIN_GAP_DAYS == 60
 
 
 def _script():

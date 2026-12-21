@@ -16,10 +16,12 @@ from radar import anomaly, chain, keys, latency, p0class, removals, respond, sig
 from radar.limits import Limits
 from radar.model import EXPLOITATION_ORDER, LEVEL_ORDER, SEVERITY_ORDER, Domain, Event, Item, RawItem, Tier
 from radar.registry import (
+    ADVISORY_SOURCES,
     BY_ID,
     CATALOG_SOURCES,
     CRYPTO_MEDIA_ORGS,
     EXCHANGE_NAMES,
+    EXPLOIT_CATALOGS,
     ONE_ADVISORY_SOURCES,
     REPORTER_TOKENS,
     Source,
@@ -40,6 +42,9 @@ _VULN = re.compile(r"(?<![A-Za-z0-9])CVE-\d{4}"     # lookbehind, not \b: 「厂
                    r"|\b(vulnerabilit(?:y|ies)|zero-?day|0-?day|patch(?:es|ed)?|security update|RCE)\b|漏洞|补丁",
                    re.IGNORECASE)
 _STRONG = ("cve:", "ghsa:", "tx:", "attacker:", "xs:", "url:")
+_CTX = "#ctx"      # the suffix of a context report's own url: key (indexed_keys)
+_CITED = "#cited"  # … and of a page a context report cites (_cited_keys): it finds an event, it bridges none
+_SECTION = re.compile(r"\s*\bCategory:\s*[^\n]*$")   # a feed summary's trailing section label (normalize, domain only)
 # CISA's two phrasings: "Adds Two Known Exploited Vulnerabilities to Catalog" (advisories) and "We added … CVE-… &
 # … CVE-… to our KEV Catalog" (X); both list unrelated bugs side by side
 # window: CISA's own tweets name vendor + product for each CVE before "to our KEV Catalog" (190 chars live 2026-10-29)
@@ -94,12 +99,16 @@ def _classify(base: Domain | None, text: str, has_cve: bool, crypto_source: bool
         return "vuln" if has_cve and not _crypto_theft(text) else "web3"
     if base:
         return base
+    # a CVE story is a vulnerability unless its headline is a crypto theft. 12-08 recluster-plan review: one 「Token」 at
+    # character 1,112 made rapid7's vCenter analysis web3 (and keyed it with 181 tok: words); 奇安信's threat reports
+    # and Risky Bulletin likewise. A general outlet's headline, not its body: any analysis says 「attacker」, and with one
+    # crypto word anywhere the body reads as a crypto theft; a crypto outlet's body (its theft stories name the CVE there)
+    if has_cve and not _crypto_theft(text if crypto_source else text.split("\n", 1)[0]):
+        return "vuln"
     if _CRYPTO.search(text):
         return "web3"
     vuln = has_cve or bool(_VULN.search(text))
-    if crypto_source:   # a crypto outlet's CVE / patch story is a vulnerability, its theft story a theft
-        if has_cve:     # a CVE story is a vulnerability unless it is a crypto theft (_crypto_theft)
-            return "vuln" if not _crypto_theft(text) else "web3"
+    if crypto_source:   # a crypto outlet's patch story is a vulnerability, its theft story a theft (CVE: above)
         return "vuln" if vuln and not signals.web3_incident(text) else "web3"
     return "vuln" if vuln else "incident"
 
@@ -144,7 +153,10 @@ def normalize(raw: RawItem, source: Source, fetched_at: datetime, aliases: dict[
         tier, org, base = source.tier, source.org, source.domain
     blob = f"{raw.title}\n{raw.text}"
     cve_list = sorted((set(keys.cves(blob)) - keys.contrast_only(blob)) | set(raw.extra.get("cves") or []))
-    domain = _classify(base, blob, bool(cve_list), source.parser != "twitterapi" and org in CRYPTO_MEDIA_ORGS)
+    # a site's section label is not what the report says (12-08: Aikido's summaries end 「Category: Vulnerabilities &
+    # Threats」, which read as a vulnerability — its HashiCorp release-key story became a vuln event and the incident
+    # event another outlet's report opened an hour later never met it)
+    domain = _classify(base, _SECTION.sub("", blob), bool(cve_list), source.parser != "twitterapi" and org in CRYPTO_MEDIA_ORGS)
     links = [keys.canonical_url(u) for u in raw.links if u]
     canon = keys.canonical_url(raw.url)
 
@@ -173,7 +185,10 @@ def normalize(raw: RawItem, source: Source, fetched_at: datetime, aliases: dict[
     if ent and domain != "vuln":
         reg.append(f"ent:{ent}")
     if domain == "web3" and not raw.extra.get("entity"):
-        reg += web3_text_keys(raw.title, blob)
+        # from the text the item keeps (Limits.ITEM_TEXT_MAX), as a repair re-keys it (recluster_web3.rekey): the whole
+        # body gave rapid7's vCenter analysis 181 tok: keys and a 12-08 renormalize saw 「changed」 keys that were only
+        # the two inputs differing (recluster-plan review §7.1)
+        reg += web3_text_keys(raw.title, f"{raw.title}\n{raw.text[:Limits.ITEM_TEXT_MAX]}")
     elif domain != "web3":
         reg += sorted(f"tok:{t}" for t in keys.named_tokens(raw.title))
     # citing a tweet is a hard link: register it so whichever arrives first, the other finds it
@@ -199,6 +214,8 @@ def normalize(raw: RawItem, source: Source, fetched_at: datetime, aliases: dict[
         # the headline's figures only: a body cites other thefts for comparison (「继Bitget被盗3.87亿美元后…」 in a
         # Binance story would glue the two)
         reg += amount_keys(signals.loss_amounts(raw.title, None))
+    # an exploit catalog's entry is NOT marked by its source (decision 2026-12-17, after the 30-day replay: every Sploitus
+    # listing as a PoC gave +20 P0 and +3,668 P1 a month — Sploitus lists any repository naming a CVE); its words decide
     poc = bool(raw.extra.get("poc")) or signals.poc(blob)
 
     if source.always_eventful:
@@ -209,11 +226,15 @@ def normalize(raw: RawItem, source: Source, fetched_at: datetime, aliases: dict[
         # MSRC is the same shape (~100 CVEs each Patch Tuesday): critical or exploited opens one, the rest corroborate
         eventful = (raw.extra.get("cvss") or 0) >= Limits.CVE_LIST_EVENT_CVSS or exploited == "yes"
     elif domain == "web3":
-        eventful = signals.web3_incident(raw.title or raw.text) and (names_money or tier == "T1")
+        # a seizure / forfeiture by the authorities follows an older theft: it attaches to it, never opens one (wA, 12-21)
+        eventful = signals.web3_incident(raw.title or raw.text) and (names_money or tier == "T1") \
+            and not signals.court_seizure(raw.title)
     else:
         eventful = bool(cve_list) or exploited == "yes" or (tier != "T3" and signals.security_event(raw.title))
         if eventful and not cve_list and signals.is_guide(raw.title):
             eventful = False     # advice is context, not an event (signals.is_guide; it still corroborates by its keys)
+        if eventful and not cve_list and source.source_id in EXPLOIT_CATALOGS:
+            eventful = False     # a repository listing naming no CVE (registry.EXPLOIT_CATALOGS); attaches by hard keys only
 
     published = raw.published_at or fetched_at
     content_hash = hashlib.sha256(f"{raw.title}\x1f{raw.text}\x1f{amount}".encode()).hexdigest()[:16]
@@ -240,8 +261,14 @@ def _lookup_keys(item: Item) -> list[str]:
     if is_digest(item):      # a digest looks events up in its own key space only
         return _digest_keys(item)
     out = list(item.keys)
-    out += [f"url:{u}" for u in item.links]
+    own_host = urlsplit(item.canonical_url or "").hostname
+    for u in _lookup_links(item):
+        out.append(f"url:{u}")
+        if item.eventful or urlsplit(u).hostname != own_host:
+            out.append(f"url:{u}{_CTX}")     # a context report's page (indexed_keys): not through a same-site link
     out += [f"xs:{sid}" for _, sid in keys.x_statuses(" ".join(item.links))]
+    # … and the same pages as a context report lends them (_cited_keys): found, never proof of a merge
+    out += [k + _CITED for k in out if k.startswith(("xs:", "url:")) and not k.endswith(_CTX)]
     # structured victim names (ent:) and free-text tokens (tok:) look each other up in both directions
     out += [f"tok:{k[4:]}" for k in item.keys if k.startswith("ent:")]
     out += [f"ent:{k[4:]}" for k in item.keys if k.startswith("tok:")]
@@ -250,6 +277,18 @@ def _lookup_keys(item: Item) -> list[str]:
     if item.domain == "web3" and item.eventful and "amount_usd" not in item.extra and not is_roundup(item):
         out += amount_keys(signals.loss_amounts(None, item.text))
     return sorted(set(out))
+
+
+def _lookup_links(item: Item) -> list[str]:
+    """The links a report may find an event by — not a homepage: a site's front page names no story (beincrypto.com/ is
+    linked by 796 stored reports, gbhackers.com/ by 451 — 12-08 audit)."""
+    out = []
+    for u in item.links:
+        parts = urlsplit(u)
+        if parts.path in ("", "/") and not parts.query:
+            continue
+        out.append(u)
+    return out
 
 
 def _late_name_keys(item: Item) -> set[str]:
@@ -288,6 +327,37 @@ def _same_loss_later(event: Event, item: Item, key: str) -> bool:
         <= last + timedelta(days=days)
 
 
+def _follow_up_later(event: Event, item: Item, key: str) -> bool:
+    """A web3 headline naming the event's victim AND its attacker moving the coins (「币安黑客分 54 笔转出…」 · "Wallet
+    Linked to Binance Hack Sells …"), stating no loss of its own, is the same theft's follow-up however late. Live
+    2026-12-15: such reports dated 46 days after the Binance theft's first report — past ENTITY_SPAN_DAYS, with no loss
+    figure for _same_loss_later to agree on — opened an event of their own and gave it a $9.6B loss.
+    Only the attacker's moves: any later headline naming the victim's hack would glue a second theft of it to the first
+    (labelled corpus: Initia's second exploit three weeks after the first joined it, precision 0.913 → 0.906). A headline
+    that states a loss is a theft report: _same_loss_later decides it (a second theft has its own figure)."""
+    if event.domain != "web3" or item.domain != "web3" or not key.startswith(("tt:", "ent:", "tok:")):
+        return False
+    victim = keys.entity_tokens(event.title) | {keys.entity_key(e) for e in event.entities}
+    name = key.split(":", 1)[1]
+    # the victim in the HEADLINE: a body mention is context (a Pando Rings story recalls the Binance-led dip)
+    if name not in victim or name not in keys.entity_tokens(item.title) or not event.amount_usd_latest:
+        return False
+    if not signals.attacker_moves(item.title) or signals.repeat_incident(item.title) \
+            or signals.loss_amounts(item.title, None):
+        return False
+    # … and the attacker must be THIS victim's: 「币安黑客…通过 THORChain 转移」 names THORChain too, whose own exploit
+    # (May) would take it; 「疑似黑客…买入 ZEC」 named a trader's ZEC position (labelled corpus)
+    surfaces = [re.escape(name)] + [re.escape(zh) for zh, en in keys.CEX_ZH.items() if en == name]
+    if not re.search(rf"(?:{'|'.join(surfaces)})\s*(?:CEX\s*)?(?:hack(?:er|ers|s)?|exploiters?|attackers?|黑客|攻击者|被盗资金)",
+                     item.title, re.IGNORECASE):
+        return False
+    last, at = timeutil.parse(event.last_updated or event.first_seen), timeutil.parse(item.published_at)
+    first = timeutil.parse(event.first_seen)
+    if last is None or at is None or first is None:
+        return False
+    return first <= at <= last + timedelta(days=Limits.LATE_LOSS_EXACT_DAYS)
+
+
 def _within(event: Event, item: Item, days: int) -> bool:
     """Name matching window. It rolls with the story: from `days` before the first report to `days` after the latest
     evidence, but never more than ENTITY_SPAN_DAYS after the first report. A fixed window from first_seen split every
@@ -300,7 +370,18 @@ def _within(event: Event, item: Item, days: int) -> bool:
     if event.domain == "vuln":   # linked by CVE; a rolling window would keep vendor names (GitLab) open for weeks
         return abs((first - at).total_seconds()) <= days * 86400
     end = min(max(first, last or first) + timedelta(days=days), first + timedelta(days=Limits.ENTITY_SPAN_DAYS))
-    return first - timedelta(days=days) <= at <= end
+    return first - timedelta(days=_lead_days(event, item, days)) <= at <= end
+
+
+def _lead_days(event: Event, item: Item, days: int) -> int:
+    """How far before an event's first report a report may be dated. A structured incident record (a named victim:
+    SlowMist, DeFiLlama, DeFiHackLabs) is dated by the incident, news by its disclosure; when the event's headline
+    names that victim, the record may precede the news by Limits.DISCLOSURE_LAG_DAYS. Live 2026-12-03: Unocoin's hot
+    wallets were drained on 11-06 and it said so on 11-12; SlowMist's record (dated 11-06, collected 11-15) missed the
+    3-day window and the audit split the incident in two."""
+    if item.entity and keys.entity_key(item.entity) in keys.entity_tokens(event.title):
+        return max(days, Limits.DISCLOSURE_LAG_DAYS)
+    return days
 
 
 def is_digest(item: Item) -> bool:
@@ -317,7 +398,7 @@ def _digest_keys(item: Item) -> list[str]:
     of one month are one event (the one kind that is the same thing across outlets), and none of the thousand CVEs'
     events; an outlet's own weekly stays with that outlet."""
     kind = signals.digest_kind(item.title, item.text) or "digest"
-    who = "" if kind == "patch-tuesday" else f":{item.org}"
+    who = "" if kind in ("patch-tuesday", "loss-tally") else f":{item.org}"
     return sorted({k for k in item.keys if k == f"url:{item.canonical_url}"} | {f"dg:{kind}{who}:{item.published_at[:7]}"})
 
 
@@ -350,11 +431,61 @@ def indexed_keys(item: Item) -> list[str]:
     CVEs but contributes none of them — else the next ordinary item of one of those CVEs finds this event through the
     index and merges two unrelated stories after all. A context-only item (not eventful) lends hard keys only: it attaches
     through them, and its names are not this event's (live 2026-11-02: PANews' daily digest lent tok:zklink to Binance,
-    and the zkLink exploit reports then found Binance through it)."""
+    and the zkLink exploit reports then found Binance through it). The pages a context-only report cites carry _CITED
+    (_cited_keys)."""
+    cited = set() if item.eventful else _cited_keys(item)
+    return [k + _CITED if k in cited else k for k in _item_keys(item)]
+
+
+def _item_keys(item: Item) -> list[str]:
+    """indexed_keys before the _CITED mark."""
     if is_digest(item):      # … and lends an event nothing else
         return _digest_keys(item)
-    return [k for k in item.keys if not (k.startswith("cve:") and (is_roundup(item) or lists_cves(item)))
+    # … and a context-only report's own page is found only from another site or by an eventful report (_lookup_keys):
+    # a same-site link from another context report is the 「related articles」 block. 12-08 audit: beincrypto market
+    # reports (BTC price, ETFs, the Fed), each linking the previous, chained into ev_3920146e28fed33e — 326 reports, 221
+    # beincrypto. A relay of it (t.me → panewslab.com, the same post) still finds it.
+    own = f"url:{item.canonical_url}"
+    return [k + _CTX if k == own and not item.eventful else k for k in item.keys
+            if not (k.startswith("cve:") and (is_roundup(item) or lists_cves(item)))
             and (item.eventful or k.startswith(_STRONG))]
+
+
+def _cited_keys(item: Item) -> set[str]:
+    """The keys an item holds for pages it cites, not for itself: a tweet it links (xs:), an article a tweet links (url:).
+    A context-only report lends them marked _CITED: a later report citing the same page still finds the event (the
+    labelled corpus: three DarkSword reports went to the Binance theft without them), but such a hit proves nothing —
+    the context report mentions a story, it is not one, and what it cites need not be this event's. Live 2026-12-18: Unchained's context piece on the FBI's CITA Lab alert joined the Binance theft through same-site
+    「related」 links and lent it the FBI's tweet; on 12-21 another CITA Lab article citing that tweet merged a bucket of
+    「loss」 articles with the theft and the union went out as a new P0."""
+    return {f"xs:{sid}" for _, sid in keys.x_statuses(" ".join(item.links))} \
+        | {f"url:{u}" for u in item.links}
+
+
+# words that may follow a product name without naming another product (「GitLab Vulnerability」, 「Chrome Zero-Day」)
+_NOT_PRODUCT = frozenset(re.findall(r"\w+",
+    "vulnerability vulnerabilities flaw flaws bug bugs zero day zeroday rce exploit exploits exploited exploitation patch "
+    "patches patched update updates fix fixes fixed security advisory advisories bulletin server servers instance instances "
+    "users customers products product platforms platform plugin plugins software devices systems critical high severity max maximum attack attacks attackers "
+    "hackers breach issue issues cve and or in on of for to the a an via with by"))
+
+
+def _other_product(word: str, item_title: str, event_title: str) -> bool:
+    """Does the report name a different product of the same vendor than the event? The word after the shared name, in
+    each title, when both are product names and differ: 「VMware vCenter」 (report) against 「VMware vSphere」 (event).
+    Live 2026-11-21: 「Broadcom Patches Critical VMware vCenter Zero-Day Exploited By China-Linked Hackers」 joined a
+    TeamCity XSS in the 「VMware vSphere cloud profile」 (CVE-2026-133045) through tok:vmware alone — an exploited
+    zero-day became the second report of a P1 and never opened its own event."""
+    def after(title: str) -> str | None:
+        words = re.findall(r"[A-Za-z][A-Za-z0-9]*", title or "")
+        for n, w in enumerate(words[:-1]):
+            if w.lower() == word:
+                nxt = words[n + 1]
+                # a product name is cased inside the word (vCenter, vSphere, iOS) — a Title Case headline capitalises every word
+                return nxt.lower() if nxt.lower() not in _NOT_PRODUCT and any(c.isupper() for c in nxt[1:]) else None
+        return None
+    a, b = after(item_title), after(event_title)
+    return bool(a and b and a != b)
 
 
 def find_events(item: Item, store: Store, exclude: str | None = None) -> tuple[str | None, list[str]]:
@@ -370,10 +501,15 @@ def find_events(item: Item, store: Store, exclude: str | None = None) -> tuple[s
     amt_hit: set[str] = set()   # events sharing the report's specific loss figure
     cache: dict[str, Event | None] = {}
     item_cves = {k[4:] for k in item.keys if k.startswith("cve:")}
+    hard: set[str] = set()                      # events matched through a strong key
+    attack: set[str] = set()                    # … through the attack itself (tx: / attacker:) — _unproved_web3_merge
+    plain: set[str] = set()                     # … through anything but a page a context report cites (_CITED)
+    words: dict[str, set[str]] = {}             # events matched by name → the distinct words that matched
     base = _lookup_keys(item)
     late = _late_name_keys(item) - set(base)
     for k in base + sorted(late):
         strong = k.startswith(_STRONG)
+        cited = k.endswith(_CITED)      # a page some context report cites: found by it, no proof (_cited_keys)
         if not strong and not item.eventful:
             continue  # context-only items attach through hard links, never through name similarity
         for eid in store.event_ids_for_key(k):
@@ -382,14 +518,15 @@ def find_events(item: Item, store: Store, exclude: str | None = None) -> tuple[s
             ev = cache.setdefault(eid, store.get_event(eid))
             if ev is None:
                 continue
-            if k in late and not _same_loss_later(ev, item, k):
+            if k in late and not (_same_loss_later(ev, item, k) or _follow_up_later(ev, item, k)):
                 continue
             # a specific loss figure links across web3 / incident: the same theft is a CEX hack to one outlet and a
             # bank breach to another (live 2026-11-04: The Block's 「French bank Crédit Mutuel Arkéa exploited for over
             # $133 million」 read as an incident, the ZachXBT reports as web3)
             same_domain = ev.domain == item.domain or (k.startswith("amt:") and {ev.domain, item.domain} <= {"web3", "incident"})
             if not strong and (not same_domain or not (_within(ev, item, Limits.ENTITY_WINDOW_DAYS)
-                                                       or _same_loss_later(ev, item, k))):
+                                                       or _same_loss_later(ev, item, k)
+                                                       or _follow_up_later(ev, item, k))):
                 continue
             # a report of a repeat attack is not the earlier incident's: its name matches the old event, its story is new
             if not strong and item.domain == "web3" and signals.repeat_incident(item.title):
@@ -457,11 +594,25 @@ def find_events(item: Item, store: Store, exclude: str | None = None) -> tuple[s
             if k.startswith("amt:"):
                 amt_hit.add(eid)
             score[eid] = score.get(eid, 0) + (10 if strong else Limits.AMOUNT_KEY_WEIGHT if k.startswith("amt:") else 1)
+            if not cited:
+                plain.add(eid)
+            if strong:
+                hard.add(eid)
+                if k.startswith(("tx:", "attacker:")):
+                    attack.add(eid)
+            elif k.startswith(_NAME_KEYS):
+                words.setdefault(eid, set()).add(k.split(":", 1)[1])
             # a named-vulnerability token may prove "same story" only when the CVEs do not contradict it: an item
             # with CVEs cannot glue an event whose CVE set is disjoint from its own (live 2026-10-27: a late PHP2Shell
             # advisory merged Node2Shell — CVE-2026-111497 — into PHP2Shell through tok:php2shell)
-            if strong or item.domain != "web3":
+            if (strong or item.domain != "web3") and not cited:
                 strong_hit.add(eid)
+    # a vulnerability report naming no CVE does not reach a CVE event through one shared vendor name when the two name
+    # different products of that vendor (_other_product)
+    if item.domain == "vuln" and not item_cves:
+        score = {e: v for e, v in score.items()
+                 if e in hard or not ((c := cache.get(e)) and c.cves) or len(words.get(e, ())) >= 2
+                 or not _other_product(next(iter(words.get(e) or {""})), item.title, c.title)}
     # a report listing more CVEs than one story has joins only an event it shares a CVE with — never one it merely names
     # (live 2026-11-18: USN-9004-2, an OpenJDK 25 regression notice listing other CVEs, joined Java4Shell through
     # 「OpenJDK」 and became its first report; a per-event repair was undone by the next full replay)
@@ -469,6 +620,10 @@ def find_events(item: Item, store: Store, exclude: str | None = None) -> tuple[s
     if len(listed) > Limits.MERGE_BRIDGE_MAX_CVES and not any(k.startswith("cve:") for k in item.keys):
         score = {e: v for e, v in score.items()
                  if (c := cache.get(e)) is None or not c.cves or set(c.cves) & listed}
+    # an event of digests is the digests' (_digest_keys): a report of an incident does not join it — it holds a tally's
+    # url only because the tally is a page every incident article cites (12-21: the FBI's CITA Lab report and Chainalysis)
+    if item.eventful and not is_digest(item):
+        score = {e: v for e, v in score.items() if not _digest_event(cache.get(e))}
     if not score:
         return None, []
     # The own-name bonus, once per event. A shared loss figure still outweighs it: when some candidate shares the
@@ -477,15 +632,31 @@ def find_events(item: Item, store: Store, exclude: str | None = None) -> tuple[s
     for eid in own:
         if eid in score and (not amt_hit or eid in amt_hit):
             score[eid] += Limits.OWN_NAME_BONUS
-    ranked = sorted(score, key=lambda e: (-score[e], cache[e].first_seen if cache[e] else ""))
+    # Among equals, the event a report of its own names the item's CVE in outranks one a multi-CVE advisory lent that
+    # CVE to. Live 2026-12-08: VMSA-2026-0008 listed Node's Brotli CVE beside Java4Shell's, so the Brotli event held
+    # CVE-2026-114938; Cisco's Java4Shell advisory (that CVE only) went there by first-seen order and merged Java4Shell in.
+    def core_of(e: str) -> set[str]:
+        c = cache.get(e)
+        return set(c.core_cves or c.cves) if c else set()
+    ranked = sorted(score, key=lambda e: (-score[e], bool(item_cves) and not item_cves & core_of(e),
+                                          cache[e].first_seen if cache[e] else ""))
     # a digest links to everything it reviews: live 2026-11-11, ZDI's "November 2026 Security Update Review" linked
     # 1,129 MSRC advisory pages (Talos 168) — each link a strong url: key — and merged every per-CVE advisory into
     # one event. An item that would prove more than a few events identical proves nothing: it attaches, merges none.
     if is_roundup(item) or lists_cves(item) or len(strong_hit) > Limits.MERGE_MAX_EVENTS_PER_ITEM:
         return ranked[0], []
-    if not _may_prove_same_story(item):
+    if not _may_prove_same_story(item) or ranked[0] not in plain:   # … nor by an event it finds only through _CITED
         return ranked[0], []
-    return ranked[0], [e for e in ranked[1:] if e in strong_hit and not _different_stories(cache[ranked[0]], cache[e], item_cves)]
+    def lent_only(a: str, b: str) -> bool:
+        """Two events that share the item's CVE only because one was lent it are two stories: a shared CVE proves one
+        story when it is each event's own (same live case — the 516-report Java4Shell / PHP2Shell / Node2Shell event)."""
+        ea, eb = cache.get(a), cache.get(b)
+        shared = set(ea.cves) & set(eb.cves) & item_cves if ea and eb else set()
+        return bool(shared) and not (shared & core_of(a) and shared & core_of(b))
+    return ranked[0], [e for e in ranked[1:] if e in strong_hit
+                        and not _different_stories(cache[ranked[0]], cache[e], item_cves, item)
+                        and not _unproved_web3_merge(cache[ranked[0]], cache[e], {ranked[0], e} <= attack)
+                        and not lent_only(ranked[0], e)]
 
 
 def _may_prove_same_story(item: Item) -> bool:
@@ -493,33 +664,113 @@ def _may_prove_same_story(item: Item) -> bool:
     cites stories, it does not equate them. Live 2026-11-12: 「Srsly Risky Biz: Iranian Hacks With Russian
     Characteristics」 (context-only, 34 links) linked a Binance article and a Linux kernel advisory, hit only those two
     events, and merged the 540-report Binance theft into a vulnerability event — 703 items, 21 CVEs, P0 vuln."""
-    return item.eventful and len(item.links) <= Limits.MERGE_MAX_LINKS
+    # … nor a digest: a year's tally or a weekly names every story it counts (12-21: the Chainalysis tally's page)
+    return item.eventful and len(item.links) <= Limits.MERGE_MAX_LINKS and not is_digest(item)
 
 
-def _different_stories(a: Event | None, b: Event | None, item_cves: set[str]) -> bool:
+def _different_stories(a: Event | None, b: Event | None, item_cves: set[str], item: Item | None = None) -> bool:
     """What no link may override: a theft and a vulnerability (vuln merges only with vuln), two named victims
     (_other_victims), and two CVE sets with nothing in common — unless the item itself names a CVE of each (an advisory
-    covering both, 「CVE-A and CVE-B are one bug chain」)."""
+    covering both, 「CVE-A and CVE-B are one bug chain」) under a name that says which flaw it is (_names_the_flaw)."""
     if not a or not b:
         return True
     if a.domain != b.domain and "vuln" in (a.domain, b.domain):
         return True
     # (a long CVE list never gets here: lists_cves merges nothing — live 2026-11-18, a Siemens advisory of 23 PAN-OS CVEs)
-    if a.cves and b.cves and not set(a.cves) & set(b.cves) and not (item_cves & set(a.cves) and item_cves & set(b.cves)):
+    if a.cves and b.cves and not set(a.cves) & set(b.cves) and not (
+            item_cves & set(a.cves) and item_cves & set(b.cves) and (item is None or _names_the_flaw(item, a, b))):
         return True
     # … and even then not across years: one bug chain is disclosed together. Live 2026-11-12: six exploit-catalog
     # entries, each naming CVE-2013-2729 beside a later Acrobat CVE, merged seven KEV events from 2013 to 2023.
     if a.cves and b.cves and not set(a.cves) & set(b.cves) and _years_apart(a.cves, b.cves) >= Limits.MERGE_MAX_CVE_YEARS:
         return True
+    fa, fb = timeutil.parse(a.first_seen), timeutil.parse(b.first_seen)
+    # … nor across months: a chain comes out together, or a vendor ties it weeks later (test_bulletin_bridge). Live
+    # 2026-12-05: a sploitus PoC naming CVE-2026-59309 and -59310 (「vc-strike」) merged the November vCenter zero-day
+    # (CVE-2026-123890, 9.8, exploited by a China-linked group; P0) into the August path-traversal KEV event — the
+    # survivor read 「112 days old」 and was finalized P1, and Lark got a correction saying the zero-day was the August bug
+    # Shared CVEs do not exempt them: two events hold one CVE only when a multi-CVE report lent it (on 12-07 a second
+    # 59309 + 59310 PoC merged them again through the -59309 that 「vc-strike」 had lent the August event)
+    if a.cves and b.cves and fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_CHAIN_GAP_DAYS:
+        return True
     # … nor across the time of the evidence: two stories first reported half a year apart are two stories, whatever one
     # bulletin lists. Live 2026-12-01: Ubuntu's USN-9303-1 (Git) named CVE-2024-52005 and CVE-2026-111760 and merged a
     # cluster of 20 ALAS2023 bulletins from 2025-06 (backfilled on the feed's first run) with the 11-10 Git RCE event;
     # the survivor's first report read 2025-06-11, it held 18 CVEs, and the merge made it P0 — a team-channel notice.
-    fa, fb = timeutil.parse(a.first_seen), timeutil.parse(b.first_seen)
-    if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS:
+    if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS and not _names_its_cve(a, b, item_cves):
         return True
     return _other_victims(a, b)
 
+
+def _digest_event(ev: Event | None) -> bool:
+    """An event made of digests only: it holds a dg: key and nothing a report of an incident lends (only dg: and the
+    digests' own urls — _digest_keys)."""
+    return bool(ev) and any(k.startswith("dg:") for k in ev.keys) and all(k.startswith(("dg:", "url:")) for k in ev.keys)
+
+
+def _unproved_web3_merge(a: Event | None, b: Event | None, by_attack: bool) -> bool:
+    """Two web3 events a report would merge without proof that they are one theft. Unless the report carries the attack
+    itself to both (tx: / attacker:):
+    - first reports more than MERGE_NAMELESS_GAP_DAYS apart, one of them naming no victim: a nameless event's coverage
+      lasts days (p95 5.9 d over 389 events, 12-21 cache) — weeks later it is some other story's bucket. Live 12-21: a
+      7-day-old bucket of 「loss」 articles and the 52-day-old Binance theft, joined by one FBI article's two links;
+    - the same victim weeks apart with two different losses: a second theft of it (a follow-up — funds moved,
+      attribution, recovery — states no new loss, or the same one: _same_loss_later);
+    - an event naming a victim and one naming none whose reports never name that victim either: nothing but the link
+      says it is that victim's story. Live 2026-11-22: the XMR1 theft on Hyperliquid (11-20, no victim named) and the
+      Cyber bridge exploit (CyberConnect, 11-21) became one event, which reached P0; 「Bebop Says $5.24 Million Frozen…」
+      names Bebop and still joins the Bebop record."""
+    # (a theft and a flaw never merge at all: _different_stories)
+    if not a or not b or "web3" not in (a.domain, b.domain) or "vuln" in (a.domain, b.domain) or by_attack:
+        return False
+    fa, fb = timeutil.parse(a.first_seen), timeutil.parse(b.first_seen)
+    if not (fa and fb):
+        return False
+    weeks = abs((fa - fb).days) > Limits.MERGE_NAMELESS_GAP_DAYS
+    if weeks and not (a.entities and b.entities):
+        return True
+    x, y = a.amount_usd_latest, b.amount_usd_latest
+    if weeks and x and y and abs(x - y) > Limits.LATE_LOSS_TOLERANCE * max(x, y):
+        return True
+    if bool(a.entities) == bool(b.entities):
+        return False
+    named, nameless = (a, b) if a.entities else (b, a)
+    # its reports' names, and its title (a report's headline: a context-only one lends no names — 「Bebop Says $5.24
+    # Million Frozen…」, live 12-07)
+    said = {k.split(":", 1)[1] for k in nameless.keys if k.startswith(_NAME_KEYS)} | keys.entity_tokens(nameless.title)
+    return not any(_names_event(w, named) for w in said)
+
+
+def _names_the_flaw(item: Item, a: Event, b: Event) -> bool:
+    """A report naming a CVE of each of two events shows a chain only when its title says which flaw it is about: one of
+    its CVEs, or a name either event holds (a product, a nickname). Live 2026-12-08: three sploitus repos called
+    「cve-poc」, 「cve-reports」 and 「melaton1ne」, each 「Proof-of-concept exploit for CVE-A and CVE-B」 with unrelated CVEs,
+    merged Java4Shell, the OpenJDK use-after-free and Google Brotli, then PHP2Shell — 516 reports in one event. The real
+    chains in the labelled corpus all name their flaw (「Code Injection in Gitlab」, 「Log4Shell-…」, 「react2shell-…」)."""
+    if keys.cves(item.title or ""):
+        return True
+    # the title's own words, not the item's keys: a catalog entry's keys carry its CVEs only (「Exploit for Code
+    # Injection in Gitlab」 has no tok:gitlab), while the GitLab event holds tok:gitlab
+    held = {k[4:] for k in (*a.keys, *b.keys) if k.startswith("tok:")}
+    return bool(keys.entity_tokens(item.title or "") & held)
+
+def _names_its_cve(a: Event, b: Event, item_cves: set[str]) -> bool:
+    """A vulnerability event without a CVE (a nickname: 「Log4Shell」, a PoC repo) is identified, not merged, by a report
+    naming the CVE the other event holds — however old that event is. The first-report gap guards two stories; a
+    nameless one is no second story. Live 2026-12-03: three 2026 exploit repos, keyed only tok:log4shell, joined the
+    2021 Log4j event through 「Log4Shell CVE-2021-44228」 PoCs; under the gap rule alone the audit split them off."""
+    # (two events that both hold CVEs never get here past 60 days: MERGE_MAX_CHAIN_GAP_DAYS decides them first)
+    if a.domain != "vuln" or b.domain != "vuln":
+        return False
+    return bool(item_cves & set(a.cves or b.cves))
+
+
+def _core_cves(items: list[Item]) -> set[str]:
+    """The CVEs a report of the event names alone — which vulnerability the event is. None named alone (an event of
+    advisories only) ⇒ every CVE its reports name: then nothing tells owned from lent."""
+    named = [sorted(k[4:] for k in indexed_keys(i) if k.startswith("cve:")) for i in items]
+    core = {n[0] for n in named if len(n) == 1}
+    return core or {c for n in named for c in n}
 
 def _own_cves(items: list[Item]) -> list[str]:
     """The CVEs that are this event's. A report that names one CVE says which vulnerability the event is; a report
@@ -533,7 +784,21 @@ def _own_cves(items: list[Item]) -> list[str]:
     core = {n[0] for n in named if len(n) == 1}
     if not core:
         return sorted(every)
+    # … and only a report that says which flaw it is about lends the others (_says_its_flaw): an exploit catalog's
+    # 「pcx libc hooking tool with TCP session manager exploit」 (「Exploit for CVE-2026-145930 and CVE-2026-31431」,
+    # live 12-17) gave the May Copy Fail event the December Dirty Wrap CVE, which has an event of its own
+    held = {t for i, n in zip(items, named, strict=True) if len(n) == 1 for t in keys.entity_tokens(i.title)} | core
+    lent = {c for i, n in zip(items, named, strict=True) if len(n) > 1 and _says_its_flaw(i, held) for c in n}
+    every = {c for c in every if c in core or c in lent}
     return sorted(c for c in every if c in core or _years_apart([c], sorted(core)) < Limits.MERGE_MAX_CVE_YEARS)
+
+
+def _says_its_flaw(item: Item, held: set[str]) -> bool:
+    """A report naming several CVEs says which flaw it is about — so the event may take its other CVEs — when its title
+    names the event's flaw: one of its own CVEs, or a word the titles of its single-CVE reports hold (a product, a
+    nickname) — the test _names_the_flaw makes for a merge, here for the CVE list. Live 12-17: 「pcx libc hooking tool
+    with TCP session manager exploit」 names neither; 「CVE-2024-40725-CVE-2024-40898 exploit」 names its CVE."""
+    return bool(held & (keys.entity_tokens(item.title or "") | set(keys.cves(item.title or ""))))
 
 
 def _years_apart(a: list[str], b: list[str]) -> int:
@@ -753,6 +1018,11 @@ def _level(ev_domain: Domain, items: list[Item], tiers: list[Tier], now: datetim
             return "V2", "corroborated: reproducible DeFiHackLabs PoC with attack tx (tx not yet confirmed on-chain)"
         if n_t12 >= 2 and n_t1 >= 1:
             return "V2", f"corroborated: {n_t12} independent T1/T2 sources incl. {n_t1} T1"
+        # W1 (12-08 timeliness replay, Neo 12-09): DeFiLlama's record is a structured incident entry; with one more
+        # independent T2 it corroborates like a T1 + T2. 7 P0s earlier (median 7.3 h; Wagyu 53 h, Kava 34 h), 1 extra
+        # (a duplicate event of a later P0), 0 found false. SlowMist / DeFiHackLabs are T1 already.
+        if n_t12 >= 2 and "defillama_hacks" in sources:
+            return "V2", f"corroborated: {n_t12} independent T2 sources incl. the DeFiLlama incident record"
         if n_t1 >= 1 or n_t12 >= 2:
             return "V1", f"reported: {n_t1} T1 / {n_t12} T1+T2 independent sources"
         if n_t12 == 1:
@@ -812,13 +1082,24 @@ def _fresh_exploit(items: list[Item], exploitation: str) -> bool:
     return exploitation == "poc" and any(i.source_id == "cve_list" for i in items)
 
 
+def _late_poc_only(items: list[Item], first_seen: str) -> bool:
+    """Every public exploit of the event came more than Limits.P0_LATE_POC_DAYS after its first report. Neo 2026-12-08
+    (「超过 7 天只到 P1」): such a PoC alone does not make an event P0 — it stays P1, on its page, not pushed; reported or
+    confirmed exploitation still does, and a P0 the event had reached without the PoC (path A's two reporters) stands.
+    Live review of 113 pushes in 21 days: 71 went out on a sploitus PoC listing, 10 of them for a CVE first reported over
+    a week earlier (Algernon 24 days, AVideo 24, Fider 22, Directus 16 …)."""
+    fs = timeutil.parse(first_seen)
+    pocs = [timeutil.parse(i.published_at) for i in items if i.signals.get("poc")]
+    return bool(fs and pocs) and all(t and (t - fs).days > Limits.P0_LATE_POC_DAYS for t in pocs)
+
+
 def _code_exec_cloud(ev_domain: Domain, items: list[Item], exploitation: str, reporters: int, title: str) -> bool:
     """Path C to P0 (2026-11-26, after PostgreSQL CVE-2026-6460 sat at P1 for 13 days): a report of the event says its flaw
     executes code (authenticated counts), the product is a mainstream cloud component (radar.p0class), a public exploit
     exists or exploitation is reported, and ≥ Limits.P0_PATH_C_REPORTERS independent reporting source carries it — the
     exploit is the second leg (a syndicated story is one reporter: 6460's The Hacker News, its X repost and its Telegram
     were one, the researcher's write-up came only through T3 aggregators). 30-day replay: 6 events."""
-    if ev_domain != "vuln" or exploitation not in ("poc", "reported", "confirmed") or reporters < Limits.P0_PATH_C_REPORTERS:
+    if not _path_c_legs(ev_domain, exploitation, reporters):
         return False
     ents = sorted({i.entity for i in items if i.entity})
     named = [{k[4:] for k in i.keys if k.startswith("cve:")} for i in items]
@@ -827,6 +1108,51 @@ def _code_exec_cloud(ev_domain: Domain, items: list[Item], exploitation: str, re
     return any(not is_digest(i) and signals.code_exec_about(i.title, i.text, named[n], _others(named, n))
                and (p0class.place(i.title, ents).cloud or p0class.place(title, ents).cloud)
                for n, i in enumerate(items))
+
+
+def _path_c_legs(ev_domain: Domain, exploitation: str, reporters: int) -> bool:
+    """What both branches of path C need besides the claim: a vulnerability, a public exploit (or reported
+    exploitation), and ≥ Limits.P0_PATH_C_REPORTERS independent reporting source."""
+    return ev_domain == "vuln" and exploitation in ("poc", "reported", "confirmed") and reporters >= Limits.P0_PATH_C_REPORTERS
+
+
+def _root_escape_host(ev_domain: Domain, items: list[Item], exploitation: str, reporters: int, title: str) -> bool:
+    """Path C's second branch (decision 2026-12-17: 「云组件（内核、容器运行时、虚拟化层）+ 本地提权到 root 或逃逸 + 公开
+    exploit ⇒ P0，范围窄」): a report of the event says its flaw gives root or escapes a container / VM
+    (signals.root_escape_about), in the host layer — the OS kernel, a container runtime, a hypervisor (p0class Product.host)
+    — with path C's legs. Live 12-16/17: CVE-2026-145930 「Dirty Wrap」 stayed P2 and was never pushed. A late PoC still
+    stops it at P1 (recompute: sev("none") has no public exploit, so neither branch holds)."""
+    if not _path_c_legs(ev_domain, exploitation, reporters):      # the same legs as the code-execution branch
+        return False
+    ents = sorted({i.entity for i in items if i.entity})
+    named = [{k[4:] for k in i.keys if k.startswith("cve:")} for i in items]
+    return any(not is_digest(i) and signals.root_escape_about(i.title, i.text, named[n], _others(named, n))
+               and (p0class.place(i.title, ents).host or p0class.place(title, ents).host)
+               for n, i in enumerate(items))
+
+
+def _second_party_reporters(items: list[Item], groups: list[int]) -> int:
+    """Path D's reporters: _reporters without the vendor's own advisory or a CERT reissuing it (ADVISORY_SOURCES)."""
+    keep = [(i, g) for i, g in zip(items, groups, strict=True) if i.source_id not in ADVISORY_SOURCES]
+    return _reporters([i for i, _ in keep], [g for _, g in keep])
+
+
+def _registered_critical(ev_domain: Domain, items: list[Item], reporters: int, title: str) -> bool:
+    """Path D to P0 (C1e of the 12-08 timeliness replay; Neo 12-09 「可以做」): a newly filed CVE (a CVE List record in
+    the event) that is critical — a report says so, or the record's CVSS ≥ Limits.P0_PATH_D_CVSS — in a product the
+    radar has registered (radar.p0class, any group but other), carried by ≥ 1 independent reporter that is not the
+    vendor's advisory (`reporters` = _second_party_reporters; Neo 12-09: a Patch Tuesday alone gave 7 P0s). Path A
+    waits for a second reporter, ~25 h on average. Replay: 11 P0s earlier (median 9.3 h; vCenter 1.8 h, Fortinet 3.6 h,
+    TeamCity 27 h), 13 extra, of which 9 got no later corroboration — the cost Neo accepted for speed."""
+    if ev_domain != "vuln" or reporters < 1:
+        return False
+    records = [i for i in items if i.source_id == "cve_list"]
+    if not records:
+        return False
+    if not (_critical(ev_domain, items) or any((i.extra.get("cvss") or 0) >= Limits.P0_PATH_D_CVSS for i in records)):
+        return False
+    ents = sorted({i.entity for i in items if i.entity})
+    return p0class.place(title, ents).group != "other"
 
 
 def _critical(ev_domain: Domain, items: list[Item]) -> bool:
@@ -889,7 +1215,30 @@ def _measure(v: float, mentions: list[tuple[float, str]], body: list[tuple[float
     return k if k in ("frozen", "context") else ("context" if k == "loss" else whole)
 
 
+def _subject_names(items: list[Item]) -> set[str]:
+    """The names an event's headlines are about: each report's headline without its comparisons with another theft
+    (signals.without_attributions), and the structured victims."""
+    out: set[str] = set()
+    for it in items:
+        out |= keys.entity_tokens(signals.without_attributions(it.title or ""))
+        if it.entity and (k := keys.entity_key(it.entity)):
+            out |= {k} | keys.entity_tokens(it.entity)
+    return out
+
+
+def _elsewhere(v: float, it: Item, own: set[str]) -> bool:
+    """The report gives this figure, by comparison, to a victim none of the event's headlines is about (_subject_names):
+    「THORChain reopened Ether trading after the $1.5B Bybit hack」 in a THORChain story, 「继 Bybit 被盗 14 亿美元之后」 in
+    another exchange's — the $1.5B is Bybit's loss, not this event's (12-21 integration: left open)."""
+    for x, name in signals.attributed_figures(f"{it.title}\n{it.text}"):
+        who = keys.entity_tokens(name)
+        if who and not who & own and abs(x - v) <= Limits.AMOUNT_ATTRIBUTED_RATIO * max(x, v):
+            return True
+    return False
+
+
 _BY = "_reporter"   # transient key on amount points while _amounts works; never stored (the history keeps its shape)
+_BODY = "_body_only"   # transient: the figure is not in the report's headline
 _SAYS = "_says"     # transient too: the report's title + opening, for the consensus' same-incident check
 
 
@@ -965,6 +1314,7 @@ def _amounts(items: list[Item], groups: list[int] | None = None) -> tuple[list[d
     points only, freezes are their own measure (the largest reported — freeze totals only grow, and a single-issuer
     freeze such as Arbitrum's $30.5M must not replace the running total), context amounts feed neither."""
     structured = {reporter(it) for it in items if it.extra.get("amount_usd") is not None}
+    own = _subject_names(items)          # who the event's headlines are about (a figure given to another victim: context)
     hist: list[dict[str, Any]] = []
     rep: dict[int, str] = {}             # id(point) → reporter, once the transient key is stripped
     for it in items:
@@ -992,12 +1342,16 @@ def _amounts(items: list[Item], groups: list[int] | None = None) -> tuple[list[d
             continue
         mentions = signals.amount_mentions(text)
         body = signals.amount_mentions(it.text)
-        body_losses = signals.stated_losses(it.text)
+        # a headline that is no incident (a court step, a forecast, a sale …) lends its body no stolen amount (wA, 12-21)
+        body_losses = [] if signals.not_incident_head(it.title or "") else signals.stated_losses(it.text)
         whole = signals.amount_kind(text)
         for p in pts:
             kind = _measure(p["value"], mentions, body, body_losses, whole)
+            if kind == "loss" and _elsewhere(p["value"], it, own):
+                kind = "context"
             hist.append({"value": p["value"], "source_id": it.source_id, _BY: by, _SAYS: f"{it.title} {it.text[:300]}",
-                         "observed_at": p["observed_at"], "kind": kind})
+                         "observed_at": p["observed_at"], "kind": kind,
+                         _BODY: not any(_same(x, p["value"]) for x, _ in mentions)})
         if pts:
             hist += [{"value": v, "source_id": it.source_id, _BY: by, _SAYS: f"{it.title} {it.text[:300]}",
                       "observed_at": pts[-1]["observed_at"], "kind": "frozen"}
@@ -1005,9 +1359,12 @@ def _amounts(items: list[Item], groups: list[int] | None = None) -> tuple[list[d
     hist.sort(key=lambda p: (p["observed_at"], p["source_id"]))
     _mark_outliers(hist, structured)
     says: dict[int, str] = {}
+    body_only: set[int] = set()
     for p in hist:                       # the stored history keeps its shape: the reporter only groups, here
         rep[id(p)] = p.pop(_BY)
         says[id(p)] = p.pop(_SAYS, "")
+        if p.pop(_BODY, False):
+            body_only.add(id(p))
     frozen_pts = [p["value"] for p in hist if p["kind"] == "frozen" and p["value"] > 0]
     frozen = max(frozen_pts) if frozen_pts else None
     loss = [p for p in hist if p["kind"] == "loss"]
@@ -1026,6 +1383,10 @@ def _amounts(items: list[Item], groups: list[int] | None = None) -> tuple[list[d
         group_of.setdefault(reporter(it), g)
     best_rank = min(_TIER_RANK[tier_of[rep[id(p)]]] for p in pool)
     trusted = [p for p in pool if _TIER_RANK[tier_of[rep[id(p)]]] == best_rank]   # the stability series, as before
+    # a figure only an article's body states does not replace one a headline states: bodies recall other stories (live
+    # 2026-12-14/15, the Ledger flaw: ChainCatcher's 「相关损失可能超过 8,600 万美元」 was the CryptoBilis devices, odaily's
+    # 「被盗的比特币价值超过 100 万美元」 the Taproot thefts — the $37M Kaspa event read $86M, then $1M)
+    trusted = [p for p in trusted if id(p) not in body_only] or trusted
     if pool is not loss:
         # hack databases: the latest update wins, whichever database made it (live 2026-11-23: DeFiLlama's $11.96M at
         # 00:04 waited 2.7 hours behind SlowMist's older $4.86M because SlowMist is T1)
@@ -1057,7 +1418,35 @@ def _title(items: list[Item]) -> str:
         structured = bool(BY_ID.get(it.source_id) and BY_ID[it.source_id].always_eventful)
         first = it.extra.get("first_fetched_at") or it.fetched_at
         return (0 if structured else 1, first if structured else "", _TIER_RANK[it.tier], it.published_at)
-    return min(items, key=rank).title
+    best = min(items, key=rank)
+    # an exploit catalog's listing names no product (「CVE-2026-107904 exploit」); a report that names the event's CVE in
+    # its title does (cvefeed's 「CVE-2026-107904 - Joomla Extension - valorapps.com …」, 「【漏洞复现】…(CVE-…)」). Only one
+    # naming the CVE: in the 12-08 replay a plain 「any other report」 rule titled events by an attached kernel ALAS, a
+    # Go-library post, a vendor's patch-day tweet (12-08 audit: 17 P0/P1 events titled by a listing had a better title)
+    if best.source_id in EXPLOIT_CATALOGS:
+        cves = {c for i in items for c in (k[4:] for k in i.keys if k.startswith("cve:"))}
+        named = [i for i in items if i.source_id not in EXPLOIT_CATALOGS and not lists_cves(i)
+                 and {f"CVE-{y}-{n}" for y, n in keys.CVE_RE.findall(i.title or "")} & cves]
+        if named:
+            return min(named, key=rank).title
+    if _bare_listing(best):
+        # a catalog entry titled by one word and no CVE (live: two P1 events titled 「Exploit」, sploitus items from before
+        # v1.6.39 stopped such entries opening events) never names an event: any other report does, else say what it is
+        other = [i for i in items if not _bare_listing(i)]
+        if other:
+            return min(other, key=rank).title
+        src = BY_ID.get(best.source_id)
+        return f"{src.name if src else best.source_id} entry without a CVE: {best.title.strip()}"
+    return best.title
+
+
+_BARE_LISTING = re.compile(r"(?:exploits?|poc|proof[- ]of[- ]concept|scanner|payload|tool)s?", re.IGNORECASE)
+
+
+def _bare_listing(it: Item) -> bool:
+    """An exploit catalog's entry titled by a generic word alone (「Exploit」, 「PoC」, 「Scanner」): it names nothing.
+    「couchdb-exploit」 names its product and stays a title (test_title_not_a_listing_20261208)."""
+    return it.source_id in EXPLOIT_CATALOGS and bool(_BARE_LISTING.fullmatch((it.title or "").strip(" .:-_")))
 
 
 def _attribution(items: list[Item]) -> dict[str, Any] | None:
@@ -1181,27 +1570,71 @@ def recompute(ev: Event, items: list[Item], now: datetime, title_pairs: set[tupl
     ev.amount_frozen_latest = frozen
     ev.attribution = _attribution(items)
     fresh_since = timeutil.iso(now - timedelta(hours=Limits.P0_FRESH_HOURS))
-    ev.severity = _severity(ev.domain, level, exploitation, latest,
-                            # freshness keeps the earliest timestamp, date-only included: conservative on purpose
-                            # (a KEV entry "added 10-20" may be 3 days old) — first_seen moved to the first report
-                            fresh=max(items[0].published_at, ev.escalated_at) >= fresh_since,
-                            critical=(_critical(ev.domain, items) and (
-                                _reporters(items, groups) >= Limits.P0_PATH_A_REPORTERS or _fresh_exploit(items, exploitation)))
-                            or _code_exec_cloud(ev.domain, items, exploitation, _reporters(items, groups), ev.title))
+
+    def sev(expl: str) -> str:
+        return _severity(ev.domain, level, expl, latest,
+                         # freshness keeps the earliest timestamp, date-only included: conservative on purpose
+                         # (a KEV entry "added 10-20" may be 3 days old) — first_seen moved to the first report
+                         fresh=max(items[0].published_at, ev.escalated_at) >= fresh_since,
+                         critical=(_critical(ev.domain, items) and (
+                             _reporters(items, groups) >= Limits.P0_PATH_A_REPORTERS or _fresh_exploit(items, expl)))
+                         or _code_exec_cloud(ev.domain, items, expl, _reporters(items, groups), ev.title)
+                         or _root_escape_host(ev.domain, items, expl, _reporters(items, groups), ev.title)
+                         or _registered_critical(ev.domain, items, _second_party_reporters(items, groups), ev.title))
+    ev.severity = sev(exploitation)
+    if ev.severity == "P0" and exploitation == "poc" and _late_poc_only(items, ev.first_seen) and sev("none") != "P0":
+        ev.severity = "P1"     # an old CVE's late PoC alone is no P0 (Neo 2026-12-08; _late_poc_only)
     ev.cves = _own_cves(items)
+    ev.core_cves = sorted(_core_cves(items) & set(ev.cves))
     if ev.domain == "vuln" and not ev.cves and items and all(is_list_announcement(i) for i in items):
         ev.severity = "P2"   # R9.6: a catalog announcement naming no CVE is no single vulnerability (is_list_announcement)
     ev.entities = headline_victims(items)
     ev.tx = list(tx.values())
     ev.chains = sorted({c for i in items for c in (i.extra.get("chains") or [])} | {t["chain"] for t in ev.tx})
+    if ev.severity == "P0":     # which rule made it P0: _timeline_diff writes it on the change (notify says it)
+        P0_PATH[ev.event_id] = _p0_path(ev.domain, items, groups, exploitation, ev.title)
+    else:
+        P0_PATH.pop(ev.event_id, None)
     return ev
+
+
+# event id → the rule that made it P0 at its last recompute (notify.P0_PATHS codes). A side table, not an Event field:
+# Event.from_dict takes every stored key, so a new field would make every row unreadable to a rolled-back release.
+# _timeline_diff, called right after recompute, writes it on the change to P0 (`path`); process-local, overwritten
+P0_PATH: dict[str, str] = {}
+
+
+def _p0_path(domain: Domain, items: list[Item], groups: list[int], expl: str, title: str) -> str:
+    """The rule _impact_severity applied, in its order (a P0 event only; freshness is not a path)."""
+    if domain == "web3":
+        return "web3_loss"
+    if domain == "vuln":
+        if _critical(domain, items):
+            if _reporters(items, groups) >= Limits.P0_PATH_A_REPORTERS:
+                return "critical_reporters"
+            if _fresh_exploit(items, expl):
+                return "critical_fresh_exploit"
+        if _code_exec_cloud(domain, items, expl, _reporters(items, groups), title):
+            return "cloud_code_exec"
+        if _root_escape_host(domain, items, expl, _reporters(items, groups), title):
+            return "host_root_escape"
+        if _registered_critical(domain, items, _second_party_reporters(items, groups), title):
+            return "registered_critical"
+    return "exploited_confirmed" if expl == "confirmed" else "exploited_reported"
 
 
 # ---------------------------------------------------------------- ingest (the station)
 
-def _timeline_diff(before: Event | None, after: Event, at: str, item_id: str | None) -> list[dict[str, Any]]:
+def _timeline_diff(before: Event | None, after: Event, at: str, item_id: str | None,
+                   by: str | None = None) -> list[dict[str, Any]]:
+    """What changed, as timeline entries. A change to P0 (or an event created at P0) carries `path`, the rule that made
+    it (P0_PATH); `by` marks entries a station wrote without a report: "onchain" (verify_onchain: a tx proven on chain
+    is new evidence — notify's old-story rule G11 lets it through), "refresh" (the hourly recompute)."""
+    path = P0_PATH.get(after.event_id) if after.severity == "P0" else None
+    mark = {"by": by} if by else {}
     if before is None:
-        return [{"at": at, "kind": "created", "from": None, "to": after.level, "item_id": item_id}]
+        return [{"at": at, "kind": "created", "from": None, "to": after.level, "item_id": item_id,
+                 **({"path": path} if path else {}), **mark}]
     out = []
     if item_id and item_id not in before.item_ids:
         out.append({"at": at, "kind": "item_added", "from": None, "to": None, "item_id": item_id})
@@ -1209,11 +1642,12 @@ def _timeline_diff(before: Event | None, after: Event, at: str, item_id: str | N
                        ("severity_change", before.severity, after.severity),
                        ("exploitation_change", before.exploitation, after.exploitation)):
         if a != b:
-            out.append({"at": at, "kind": kind, "from": a, "to": b, "item_id": item_id})
+            out.append({"at": at, "kind": kind, "from": a, "to": b, "item_id": item_id,
+                        **({"path": path} if kind == "severity_change" and b == "P0" and path else {}), **mark})
     if before.amount_usd_latest != after.amount_usd_latest:
         out.append({"at": at, "kind": "amount_change", "from": None if before.amount_usd_latest is None else
                     str(before.amount_usd_latest), "to": None if after.amount_usd_latest is None else
-                    str(after.amount_usd_latest), "item_id": item_id})
+                    str(after.amount_usd_latest), "item_id": item_id, **mark})
     return out
 
 
@@ -1269,6 +1703,65 @@ def ingest(raws: list[RawItem], store: Store, fetched_at: datetime, now: datetim
     return res
 
 
+def reissues_ids(src: Source) -> bool:
+    """A source that gives one report a new id and URL over time, so neither tells copies apart: Google News (a new
+    news.google.com/rss/articles id per fetch — live 12-08, one article up to 6 times) and Telegram (the guid carries
+    the channel name: tg_bwenews message 16634 was stored as BWEnews, bwenews and EquationNews)."""
+    return src.parser == "telegram" or "news.google.com" in src.url
+
+
+def _copy_text(s: str) -> str:
+    return " ".join((s or "").lower().split())
+
+
+def copy_of(item: Item, held: list[Item]) -> str | None:
+    """The held report `item` is a copy of, or None: same reissued-id source, same title and text, published within
+    Limits.COPY_PUBLISHED_WINDOW_S. Not for other sources — sploitus lists different PoCs under one title and body."""
+    src = BY_ID.get(item.source_id)
+    at = timeutil.parse(item.published_at)
+    if src is None or not reissues_ids(src) or at is None or not _copy_text(item.title):
+        return None
+    t, x = _copy_text(item.title), _copy_text(item.text)
+    for h in sorted(held, key=lambda i: (i.fetched_at, i.item_id)):
+        if (h.item_id == item.item_id or h.source_id != item.source_id or h.extra.get("duplicate_of")
+                or _copy_text(h.title) != t or _copy_text(h.text) != x):
+            continue
+        ht = timeutil.parse(h.published_at)
+        if ht is not None and abs((ht - at).total_seconds()) <= Limits.COPY_PUBLISHED_WINDOW_S:
+            return h.item_id
+    return None
+
+
+def _survivor(store: Store, ids: list[str]) -> tuple[str, list[str]]:
+    """Which of the events a report proves one story keeps its id: the oldest (first report), then the larger, then the
+    lower id — not the one the report happened to match best. The survivor's escalation time and level are what the
+    merged story is measured against (recompute: a merge raises it only if the union is more than the survivor was).
+    Live 2026-12-21: an FBI article matched a 7-day-old bucket of 「loss」 articles first (an Anthropic forecast, yearly
+    theft tallies, a 10-K) and absorbed the 1,217-report Binance theft into it; the survivor kept the bucket's id and its
+    escalation of that morning, so the 52-day-old theft read 「fresh」, became P0 and reached the team channel under an
+    id it had never been sent — while the Binance id, its page links and its response state, disappeared."""
+    evs = {x: e for x in ids if (e := store.get_event(x)) is not None}
+    if not evs:
+        return ids[0], ids[1:]
+    keep = min(evs, key=lambda x: (evs[x].first_seen, -len(evs[x].item_ids), x))
+    return keep, [x for x in ids if x != keep]
+
+
+def _lent_keys(item: Item, ev: Event, members: list[Item]) -> list[str]:
+    """What the report adds to the event it joined (indexed_keys), measured against that event (recomputed with it):
+    - a digest lends only to an event of digests: listed under an incident, its url and dg: key would draw every later
+      digest of its kind — and every report citing it — into the incident (the 12-21 Binance bridge reached the bucket
+      through the Chainalysis tally's own url);
+    - an amount is the event's door only when it is the event's loss (within LATE_LOSS_TOLERANCE of its headline
+      figure): the 12-21 Binance event held 21 amt: keys, 19 of them the attacker's moves and side stories, each one a
+      way in for any report of that sum."""
+    if is_digest(item) and not all(is_digest(i) for i in members):
+        return []
+    loss = ev.amount_usd_latest
+    return [k for k in indexed_keys(item) if not k.startswith("amt:")
+            or (loss and abs(float(k[4:]) - loss) <= Limits.LATE_LOSS_TOLERANCE * max(float(k[4:]), loss))]
+
+
 def attach(item: Item, store: Store, at: str, now: datetime, res: IngestResult) -> None:
     """Cluster one stored item: find its event (or found one), merge events it proves are one story, recompute.
     Shared by ingest and scripts/recluster_web3.py (a repair replays stored items through exactly this)."""
@@ -1279,9 +1772,18 @@ def attach(item: Item, store: Store, at: str, now: datetime, res: IngestResult) 
     if not pin and item.extra.get("stale_on_arrival"):
         return
     eid, merge_ids = (pin, []) if pin else find_events(item, store)
+    if eid and merge_ids:
+        eid, merge_ids = _survivor(store, [eid, *merge_ids])
     if eid is None and not item.eventful:
         return
     before = store.get_event(eid) if eid else None
+    # a reissued-id copy of a report the event holds stays stored, marked, and out of it (moves.drop_copies, the stored ones)
+    src = BY_ID.get(item.source_id)   # checked first: only those sources pay for decoding the event's reports
+    if (before is not None and not pin and src is not None and reissues_ids(src)
+            and (orig := copy_of(item, store.get_items(before.item_ids)))):
+        item.extra = {**item.extra, "duplicate_of": orig}
+        store.put_item(item)
+        return
     if before is None and pin:
         ev = Event(event_id=pin, domain=item.domain, title=item.title, first_seen=item.published_at,
                    last_updated=item.published_at, item_ids=[], keys=[])   # a replay reaches the pin before its event
@@ -1309,8 +1811,10 @@ def attach(item: Item, store: Store, at: str, now: datetime, res: IngestResult) 
         res.absorbed.setdefault(ev.event_id, []).append(res.before.pop(m.event_id, None) or anomaly.snap(m))
         res.absorbed[ev.event_id] += res.absorbed.pop(m.event_id, [])
     ids = list(dict.fromkeys(ev.item_ids + [i for m in merged for i in m.item_ids] + [item.item_id]))
-    ev = recompute(ev, store.get_items(ids), now)
-    ev.keys = sorted(k for k in set(ev.keys) | set(indexed_keys(item)) | {k for m in merged for k in m.keys}
+    members = store.get_items(ids)
+    ev = recompute(ev, members, now)
+    lent = _lent_keys(item, ev, members)
+    ev.keys = sorted(k for k in set(ev.keys) | set(lent) | {k for m in merged for k in m.keys}
                      if not k.startswith("cve:") or k[4:] in ev.cves)      # a CVE that is not the event's finds it no more
     ev.timeline = (before.timeline if before else []) + _timeline_diff(before, ev, at, item.item_id)
     for m in merged:
@@ -1331,7 +1835,7 @@ def attach(item: Item, store: Store, at: str, now: datetime, res: IngestResult) 
     removals.record(store, [(m.event_id, m.first_seen[:7], ev.event_id) for m in merged], at)
     ev.timeline.sort(key=lambda t: t["at"])
     store.put_event(ev)
-    store.add_keys(ev.event_id, [k for k in indexed_keys(item) if k in ev.keys])
+    store.add_keys(ev.event_id, [k for k in lent if k in ev.keys])
     ch = res.changes.setdefault(ev.event_id, Change(ev.event_id, created=before is None))
     if before is not None:
         ch.level_changed |= LEVEL_ORDER[before.level] != LEVEL_ORDER[ev.level]
@@ -1354,7 +1858,7 @@ def verify_onchain(store: Store, now: datetime, call: Any = chain.rpc_call,
         ev.tx, used = chain.check_txs(ev.tx, now, budget, call)
         budget -= used
         after = recompute(ev, store.get_items(ev.item_ids), now)
-        diff = [d for d in _timeline_diff(before, after, timeutil.iso(now), None) if d["kind"] != "item_added"]
+        diff = [d for d in _timeline_diff(before, after, timeutil.iso(now), None, by="onchain") if d["kind"] != "item_added"]
         after.timeline = before.timeline + diff
         store.put_event(after)
         if diff or [t.get("verified") for t in before.tx] != [t.get("verified") for t in after.tx]:
@@ -1369,7 +1873,7 @@ def refresh(store: Store, now: datetime, since_days: int = Limits.PUBLISH_WINDOW
     for ev in store.events_updated_since(since):
         before = Event.from_dict(ev.to_dict())
         after = recompute(ev, store.get_items(ev.item_ids), now)
-        diff = [d for d in _timeline_diff(before, after, timeutil.iso(now), None) if d["kind"] != "item_added"]
+        diff = [d for d in _timeline_diff(before, after, timeutil.iso(now), None, by="refresh") if d["kind"] != "item_added"]
         # any derived field counts, not only the timeline's: a corrected rule (title, frozen, dispute, attribution) must
         # reach an event that is already open (live 2026-10-30: the fixed Binance figures waited for the next new item)
         if diff or _derived(before) != _derived(after):

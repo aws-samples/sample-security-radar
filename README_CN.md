@@ -146,8 +146,9 @@ CloudWatch 告警 → SNS → 一个小 Lambda 通知负责人。Agent 经 Amazo
 
 ## 部署
 
-前置：**非生产** AWS 账号、账号已开通 AWS Continuum 代码扫描（预览）、`ap-northeast-1` 可用 AWS Security Agent、
-Amazon Bedrock 可调用 Claude Sonnet / Haiku、`ap-northeast-1` 与 `us-east-1` 均已 CDK bootstrap、`uv`、Node.js ≥ 22、AWS CLI v2。
+前置：**非生产** AWS 账号、账号已开通 AWS Continuum 代码扫描（预览）、主区域可用 AWS Security Agent、
+Amazon Bedrock 可调用 Claude Sonnet / Haiku、主区域、`us-east-1` 与各中继区域均已 CDK bootstrap、`uv`、Node.js ≥ 22、AWS CLI v2。
+主区域默认 `ap-northeast-1`，可选（见下方「选择区域」）。
 
 ```bash
 git clone https://github.com/aws-samples/sample-security-radar.git && cd sample-security-radar
@@ -156,6 +157,24 @@ export AWS_PROFILE=<非生产 profile>
 STAGE=demo ./scripts/deploy-all.sh     # 完全独立的副本
 STAGE=demo ./scripts/destroy-stage.sh  # 删除副本
 ```
+
+**选择区域。** 雷达主体（流水线、数据表、站点、AWS Security Agent）部署在主区域，默认 `ap-northeast-1`：
+
+```bash
+RADAR_REGION=ap-southeast-1 ./scripts/deploy-all.sh          # 主区域改为新加坡
+RELAY_REGIONS=us-west-2,eu-west-1 ./scripts/deploy-all.sh    # 出网中继区域，按顺序尝试（默认 us-west-2,eu-west-1,ap-east-1）
+```
+
+| 部分 | 区域 | 能否选择 |
+|---|---|---|
+| 雷达主体 | `RADAR_REGION`，默认 `ap-northeast-1` | 可选 |
+| 出网中继 | `RELAY_REGIONS` | 可选；`ap-east-1` 是需手动启用的区域，账号未启用就从列表里去掉 |
+| AWS Continuum、WAF 演示 | `us-east-1` | 不可选：Continuum 与 CloudFront 范围的 web ACL 只在该区域 |
+
+部署开始前，脚本会向账号核对所选主区域：有没有 AWS Security Agent、有没有 Amazon Bedrock、
+每个要部署的区域是否已 CDK bootstrap；缺任何一项即停止并说明原因，不会部署到一半才失败。2026-12-17 实测：`ap-northeast-1`、
+`ap-southeast-1` 通过；`ap-east-1` 没有 Security Agent 与 Bedrock 端点，不能作主区域。部署后区域记在栈输出里，之后在新终端运行
+脚本不必再设 `RADAR_REGION`；同一个 stage 已部署在某区域后换区域部署会被拦下（那会新建第二套，而不是迁移）。
 
 删除栈时会保留一个角色：Amazon API Gateway 的 CloudWatch Logs 角色（`ReadApi/CloudWatchRole`，策略
 `AmazonAPIGatewayPushToCloudWatchLogs`）。它是 API Gateway 的账户级设置，同一账户、同一区域的其他 API 可能在用；
@@ -168,6 +187,12 @@ Security Hub 导出需 `-c security_hub=on` 才开通（账号级服务，本示
 可选通知：把机器人凭证与频道 id 写进 `~/.env`，运行 `scripts/set-notify.sh`（写入一个 AWS Secrets Manager 密钥，值不会出现在命令行上）。告警发给负责人的订阅。
 
 可选 GHSA → CVE 关联：建一个**只读、细粒度**的 GitHub token（仅公开仓库、不给任何权限），写进 `~/.env` 的 `GITHUB_ADVISORY_TOKEN`，运行 `scripts/set-ghsa-token.sh`（写入密钥 `GhsaLookupToken`，值不出现在命令行上）。不配置时这一步记为 `not_configured`，其余照常。
+
+换模型前先跑质量小测（`RADAR_MODEL_BRIEF=<模型 id>` / `RADAR_MODEL_FAST=<模型 id>` 设为要部署的 Bedrock 模型，不设即默认）：`AWS_PROFILE=<profile> uv run python scripts/model_trial.py` —— 检查两档都能应答，用样本自带的事件写
+分析卡（解析成功率、通过引文与数字核验的句子比例），并判断 `tests/fixtures/judge_public` 里 30 对手写并标注的事件
+（15 对同一事件、15 对不同事件：同一受害方的两次事件、模板化标题、同一事件的中英文说法），任一项不达标即退出码 1（卡片解析 ≥ 0.8、句子过核验 ≥ 0.8、
+「同一事件」准确率 ≥ 0.9、无失败调用）。12-15 实测 Bedrock Claude Haiku 5.5（默认判断模型）：准确率 1.0，召回 0.93。部署后门禁
+再从分析函数真调每一档一次。
 
 ## ⚠️ 故意含漏洞的演示代码
 

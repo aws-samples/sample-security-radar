@@ -18,7 +18,8 @@ import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import respond
+from radar import region, respond
+from radar.dynamo import row_doc
 from radar.targets import NAMES
 
 
@@ -27,8 +28,8 @@ def main() -> None:
     stage = os.environ.get("STAGE", "")
     outputs = json.loads((ROOT / "build" / f"outputs{'-' + stage if stage else ''}.json").read_text())
     out = outputs[f"SecurityRadar{stage.capitalize()}"]
-    table = boto3.resource("dynamodb", region_name="ap-northeast-1").Table(out["TableName"])
-    ev = json.loads(table.get_item(Key={"pk": f"EVENT#{event_id}", "sk": "META"})["Item"]["d"])
+    table = boto3.resource("dynamodb", region_name=region.name()).Table(out["TableName"])
+    ev = row_doc(table.get_item(Key={"pk": f"EVENT#{event_id}", "sk": "META"})["Item"])
     items = [json.loads(i["d"]) for i in (table.get_item(Key={"pk": f"ITEM#{x}", "sk": "META"}).get("Item")
                                            for x in ev["item_ids"]) if i]
     refs = [{"title": i["title"], "excerpt": i.get("text", "")[:2000], "url": i.get("url", ""), "source_name": i["source_id"]}
@@ -38,7 +39,7 @@ def main() -> None:
     hist = respond.eligibility(view, refs)
     st: dict = {"eligibility": respond.eligibility({**view, "severity": ev["severity"]}, refs),
                 "last_eligibility": hist, "targets": {}, "actions": {}}
-    sa = boto3.client("securityagent", region_name="ap-northeast-1")
+    sa = boto3.client("securityagent", region_name=region.name())
     for c in sa.list_code_reviews(agentSpaceId=out["AgentSpaceId"]).get("codeReviewSummaries", []):
         prefix = f"radar-{event_id}-"
         if not c["title"].startswith(prefix):

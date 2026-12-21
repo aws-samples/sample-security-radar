@@ -22,6 +22,9 @@ from pathlib import Path
 import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from radar import region
+
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
 PREFIX = "radar-read-"
 SCOPE = "radar/read"
@@ -93,7 +96,7 @@ def main() -> int:
     a = ap.parse_args()
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
     pool, token_url, site = out["ApiUserPoolId"], out["ApiTokenUrl"], out["SiteUrl"]
-    session = boto3.Session(region_name="ap-northeast-1")
+    session = boto3.Session(region_name=region.name())
     idp = session.client("cognito-idp")
     have = clients(idp, pool)
     if a.cmd == "usage":

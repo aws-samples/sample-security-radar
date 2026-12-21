@@ -13,6 +13,6 @@ case "$tok" in github_pat_*) ;; *) echo "GITHUB_ADVISORY_TOKEN is not a fine-gra
 tmp=$(mktemp); chmod 600 "$tmp"
 trap 'rm -f "$tmp"' EXIT   # a secret-holding temp file: deleted, never moved to the Trash
 printf '%s' "$tok" > "$tmp"
-aws secretsmanager put-secret-value --region ap-northeast-1 --secret-id "$(out GhsaTokenSecretArn)" \
+aws secretsmanager put-secret-value --region "$RADAR_REGION" --secret-id "$(out GhsaTokenSecretArn)" \
   --secret-string "file://$tmp" --query VersionId --output text >/dev/null
 echo "GHSA lookup token → Secrets Manager"

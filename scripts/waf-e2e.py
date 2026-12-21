@@ -27,7 +27,7 @@ import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import fetch, mitigate
+from radar import fetch, mitigate, region
 
 GROUP = "AWSManagedRulesPHPRuleSet"
 LABEL = "awswaf:managed:aws:php-app:PHP2Shell_Body"
@@ -101,12 +101,12 @@ def main() -> int:
     ok &= hit
 
     # B3: the mitigate role can update the demo web ACL and no other web ACL in the account
-    lam = boto3.client("lambda", region_name="ap-northeast-1")
+    lam = boto3.client("lambda", region_name=region.name())
     fn = next(f for page in lam.get_paginator("list_functions").paginate() for f in page["Functions"]
               if f["FunctionName"].startswith(f"SecurityRadar{stage.capitalize()}-MitigateFn"))
     iam = boto3.client("iam")
     others = [x["ARN"] for x in waf.list_web_acls(Scope="CLOUDFRONT", Limit=100)["WebACLs"] if x["Name"] != acl_name]
-    others += [x["ARN"] for reg in ("ap-northeast-1", "us-east-1")
+    others += [x["ARN"] for reg in (region.name(), "us-east-1")
                for x in boto3.client("wafv2", region_name=reg).list_web_acls(Scope="REGIONAL", Limit=100)["WebACLs"]]
     # one ARN per call: with several ResourceArns the per-resource verdicts move into ResourceSpecificResults
     by = {arn: iam.simulate_principal_policy(PolicySourceArn=fn["Role"], ActionNames=["wafv2:UpdateWebACL"],

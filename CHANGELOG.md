@@ -1,5 +1,213 @@
 # Changelog
 
+## [1.6.76] - 2026-12-22
+
+Amounts, notices and sources. A figure a report gives, by comparison, to another named victim ("after the $1.5B Bybit hack") is context, not the event's loss, unless the event's own headlines are about that victim. A P0 notice records the story it was about; when a merge leaves an event that no longer names that victim, its next update opens a new thread instead of replying under the other story's notice, and that notice is no longer edited in place. Repairs gain two per-event tools: `scripts/renormalize.py --event` (re-mark one event's stored reports from their raw captures, dry run by default, refuses a new P0 or an event someone was told about) and `scripts/move_item.py --detach-thread`. Sources: OpenZeppelin is read from its news feed; three feeds that refuse every request are retired with date and reason.
+
+## [1.6.75] - 2026-12-22
+
+Judgement and health. Only a theft is a web3 theft: forecasts, filings, sales at a loss, trader results, lost coins, court steps and a body sentence adding up a year's thefts no longer set a stolen amount, and a seizure by the authorities attaches to its theft instead of opening an event. An old story is not announced as a new P0 (same CVE or same victim at any age the notice ledger covers; a late P0 reached through a merge, a repair or a recompute is held). Merges need proof (cited pages and digests are no bridge; web3 merges need the victim or the attack transaction). The host layer knows ESXi / Hyper-V, container runtimes and kernel subsystems by name; oss-security posts are read whole. New alarms for a skipped Collect batch, a crashed cycle, Plan / Collect errors and a feed failing for 7 days; Collect runs with 1024 MB. Analysis cards ground a number by its value, date or stated fact. Rollback: do not deploy a version older than v1.6.70; after a rollback to v1.6.74, attack-transaction receipts stored compacted (over 32 KB) show 0 transfers.
+
+## [1.6.74] - 2026-12-21
+
+Clustering and judgement. When one report proves several events are one story, the oldest event keeps its id and the merged story is measured against that event's own state, so a merge alone no longer makes an old story a fresh P0. A year's crypto-theft tally (「Crypto Theft Tops $10 Billion …」) is a digest, not a $10B theft. A report stating that a public exploit exists counts as a public exploit; root or a container / VM escape in the OS kernel, a container runtime or a hypervisor, with a public exploit, is P0 (path C); Apache HTTP Server is recognised only in Apache context.
+
+## [1.6.73] - 2026-12-17
+
+No change to what the sample deploys (maintenance of the maintainers' release tooling).
+
+## [1.6.72] - 2026-12-17
+
+The radar's home Region is a deploy choice: `RADAR_REGION=<region> ./scripts/deploy-all.sh` (default `ap-northeast-1`). Before the deploy, `scripts/region_check.py` asks the account whether that Region has AWS Security Agent, Amazon Bedrock and a CDK bootstrap, and stops with the cause if not. AWS Continuum and the WAF demo stay in `us-east-1`.
+
+## [1.6.71] - 2026-12-16
+
+v1.6.70 plus a shellcheck fix in `scripts/deploy-all.sh` (no behaviour change).
+
+## [1.6.70] - 2026-12-16
+
+An event's loss is no longer replaced by a figure only an article's body mentions (often another story's); an ETF outflow's figure is not a loss; event rows above 100 KB are stored zlib-compressed (the largest live row went from 325 KB to 128 KB of DynamoDB's 400 KB). Older versions cannot read a compressed row: upgrade, do not downgrade, past this version.
+
+## [1.6.69] - 2026-12-16
+
+Late follow-ups of a theft stay with it: a year's industry loss tally is a digest (one event per month across outlets, claiming no loss), the attacker moving or selling the coins is not the loss, the part of a frozen figure is frozen, and an "attacker moves" headline naming the victim joins the victim's event even after the 21-day name window.
+
+## [1.6.68] - 2026-12-15
+
+`scripts/model_trial.py` now measures the judging model too, on 30 hand-labelled event pairs shipped in `tests/fixtures/judge_public`; the sample's own test suite passes as cloned; the README gives model fees a month per model profile.
+
+## [1.6.67] - 2026-12-15
+
+`scripts/model_trial.py` checks the models of both tiers before you deploy.
+
+## [1.6.66] - 2026-12-14
+
+A rule-pack rule naming a query argument longer than 30 characters (the limit the AWS WAF API enforces) is refused offline with the reason, so the rest of the pack passes CheckCapacity.
+
+## [1.6.65] - 2026-12-14
+
+A Mitigate run that looks only at changed events keeps showing the rule-pack errors found by the last full pass, marked as carried, instead of reporting none.
+
+## [1.6.64] - 2026-12-14
+
+The Mitigate station looks only at the events that changed this cycle and those whose response has targets, with a full pass every hour; reports are read eventually consistent, and any report not returned is read again strongly.
+
+## [1.6.63] - 2026-12-14
+
+An attack path is rewritten only when a fact the code decided changes or a report it cites leaves the event (not on every new report); every station logs the DynamoDB read units it used; the cost page states the fixed cost as checked against the bill and the current price of a Continuum hit only.
+
+## [1.6.62] - 2026-12-14
+
+One deploy parameter, `model_profile`, picks a measured model pair for customers who cannot use Claude (Haiku 5.5, GPT-6.2 Sol, or GPT-6.2 Sol with Kimi K2.5 as the judge); after a deploy the gate calls both models from where the station runs and fails if either does not answer; cost pages state the current price of a Continuum hit only.
+
+## [1.6.61] - 2026-12-13
+
+The walkthrough deck is v21: every number re-measured on 2026-12-13 (fixed cost, cost per Continuum hit, sources), and a new page on which Bedrock model to use when Sonnet 5.5 is not available.
+
+## [1.6.60] - 2026-12-13
+
+A Continuum validation scan opens at most one issue for the scanner's own findings (cost per hit ≈ $9 instead of $35–83 on the demo repository); the brief prompt states the facts the code decided; a quoted phrase inside a sentence no longer makes the whole card fail.
+
+## [1.6.59] - 2026-12-10
+
+Cards, attack paths and the digest keep a section that a model writes as one object instead of a list (several non-Claude models do; the section used to be dropped).
+
+## [1.6.58] - 2026-12-09
+
+The deployer can choose the Bedrock model of each tier (`-c brief_model=…`, `-c fast_model=…`; defaults unchanged); the retitle judge gets room for its answer (600 → 3,000 output tokens).
+
+## [1.6.57] - 2026-12-09
+
+The walkthrough deck's connector lines connect boxes on their own slide (two slides drew lines to boxes of another slide).
+
+## [1.6.56] - 2026-12-09
+
+The walkthrough deck adds a cost page: the fixed monthly run cost by component, and AWS Continuum billed per hit (only when the radar locates an affected version in your code; $0 otherwise).
+
+## [1.6.55] - 2026-12-09
+
+Documentation: the README summary of the 1.6 series covers every release up to this one.
+
+## [1.6.54] - 2026-12-09
+
+The analysis function runs with one full vCPU (1769 MB); its runs are bound by CPU and reads, not model calls.
+
+## [1.6.53] - 2026-12-09
+
+Candidate duplicate pairs among vulnerability and incident events are found by comparing only events that share a named entity or a distinctive title word; the result is unchanged.
+
+## [1.6.52] - 2026-12-09
+
+The pre-deployment recompute check reads every stored report in one batched pass instead of once per event.
+
+## [1.6.51] - 2026-12-09
+
+A web3 theft recorded by DeFiLlama and reported by one more independent source counts as corroborated. A newly filed critical CVE in a registered product is P0 once one independent reporter other than the vendor's own advisory carries it. The X source is disabled.
+
+## [1.6.50] - 2026-12-09
+
+The event repair script can leave context-only reports that no longer attach anywhere out of every event, instead of folding them back into the largest one.
+
+## [1.6.49] - 2026-12-09
+
+A Google News or Telegram report that comes back under a new id, with the same title and text and published within five minutes, is kept as a marked copy instead of being counted again in its event.
+
+## [1.6.48] - 2026-12-09
+
+The GitHub Actions python job checks out the full history, so the deploy-floor test can find the commit it pins.
+
+## [1.6.47] - 2026-12-08
+
+Every single-writer station Lambda function has a CloudWatch alarm on its Errors metric (3 or more in 6 hours; a timeout counts). A station whose failure the state machine catches no longer fails without anyone being told.
+
+## [1.6.46] - 2026-12-08
+
+The mitigation station reads the responses and reports of its 30-day window in batches instead of once per event. Large windows no longer push it past its timeout, which had been discarding the run's results.
+
+## [1.6.45] - 2026-12-08
+
+Candidate duplicate pairs are found about three times faster: each event title is tokenised once, not once per pair. The pairs found are unchanged.
+
+## [1.6.44] - 2026-12-08
+
+The deployment check waits for a full collection cycle up to the state machine's own timeout, so a slow cycle that succeeds no longer fails the deployment.
+
+## [1.6.43] - 2026-12-08
+
+A report about a CVE is classified as a vulnerability unless its headline (for a crypto news outlet, its text) describes a crypto theft; a vulnerability analysis that mentions a token or a wallet once is no longer a Web3 report.
+
+## [1.6.42] - 2026-12-08
+
+A Web3 report's free-text clustering keys come from the text the radar stores, so ingest and a later repair compute the same keys. Short words such as 「AES」 or 「Mars」 are no longer mistaken for an inflected stop word.
+
+## [1.6.41] - 2026-12-08
+
+The name of a security firm a report quotes for its alert (an on-chain monitoring company, an analytics firm, any X account the radar follows) no longer links reports as if it were the victim, so two thefts announced by the same firm on the same day stay two events.
+
+## [1.6.40] - 2026-12-08
+
+A Web3 figure is a loss only when the report states one: a denied figure, released (unfrozen) funds, an IPO, a funding round, a revenue figure and a court seizure or forfeiture no longer count as stolen. A sentence saying a flaw is not on CISA's Known Exploited Vulnerabilities list no longer reads as a claim of exploitation. An event made of an exploit listing and a report naming its CVE takes that report's title (the product and the flaw) instead of 「CVE-… exploit」.
+
+## [1.6.39] - 2026-12-08
+
+An exploit-repository entry that names no CVE no longer opens an event of its own; it is context and still attaches by its hard keys. A link to a site's homepage no longer finds an event, and a background report no longer finds another background report of its own site (the 「related articles」 block), so unrelated market reports stop chaining into one event; a relay from another site still finds the post it copies.
+
+## [1.6.38] - 2026-12-08
+
+The CVE Program feed backfills missed windows again: its 30-day delta log outgrew the 20 MB response cap, so every backfill failed; it now has its own cap and is read one delta at a time. Feeds whose entries are fragments of one page (`…/index#entry`) no longer link unrelated entries through that shared URL. A feed entry titled with a content-management node name (「jcr:content」) takes its link's slug instead; a feed whose dates have no time zone and are Beijing time is read as Beijing time.
+
+## [1.6.37] - 2026-12-08
+
+An event now records which CVEs are its own (named alone by one of its reports) and which a multi-CVE advisory lent it. A report goes to the event that owns its CVE, and a CVE only one of two events owns no longer merges them. A report listing a CVE of each of two events proves a bug chain only if its title names the flaw: a proof-of-concept repo called 「cve-poc」 no longer merges two unrelated vulnerabilities.
+
+## [1.6.36] - 2026-12-08
+
+A repair script takes a source's stored copies (same source, same URL, same event) out of their events; the copies stay stored and marked, so the repair can be undone.
+
+## [1.6.35] - 2026-12-08
+
+A month's Web3 loss tally (「11 月 Web3 安全损失 2.37 亿美元」) is a digest: it no longer joins the event of one theft it mentions. A compliance playbook is advice, not a report of an event. A feed that gives a post a new guid on every fetch (CrowdStrike's blog) no longer stores that post once per fetch: its URL is its identity.
+
+## [1.6.34] - 2026-12-08
+
+Two vulnerability events with CVEs, first reported more than 60 days apart, are never merged by one report naming CVEs of both — a two-CVE PoC had merged a new, exploited zero-day into a three-month-old event of the same product, whose age then made it a low-priority event.
+
+## [1.6.33] - 2026-12-08
+
+A vulnerability report naming no CVE no longer joins a CVE event through one shared vendor name when the two name different products of that vendor (「VMware vCenter」 vs 「VMware vSphere」); a legitimate project's tampered release, shipped, reads as exploitation; a vendor's periodic report, product introduction or podcast opens no event; 「how attackers exploit」 and a repository name are not exploitation; a P0 made by a rule change says so.
+
+## [1.6.32] - 2026-12-08
+
+A P0 that came a day or more after its first report says why it is pushed now (a new public PoC, exploitation, a vendor confirmation …); an old CVE (first reported over 7 days earlier) whose only new evidence is a public PoC stops at P1; 「attackers are actively exploiting …」 is read as exploitation; a feed's section label no longer decides an item's domain.
+
+## [1.6.31] - 2026-12-08
+
+A supply-chain compromise is a security event even before a CVE or a malicious release exists: stolen signing or CI keys, malicious or hijacked packages, account takeover; a buyer's guide or a product launch is not.
+
+## [1.6.30] - 2026-12-04
+
+A stop word in any inflection (plural, past tense …) is a stop word, so a Title-Case headline's 「Wallets」 or 「Networks」 no longer reads as a name that joins unrelated stories.
+
+## [1.6.29] - 2026-12-04
+
+Pages queued for the next publish are written on a full rebuild as well, including events outside the publish window, so a repair's pages are never dropped.
+
+## [1.6.28] - 2026-12-03
+
+A vulnerability event known only by a nickname now joins the CVE event a report names for it, however old; and a structured incident record dated by the incident may precede, by up to 14 days, the news that names its victim.
+
+## [1.6.27] - 2026-12-03
+
+An event that changes gets its page rewritten even when it is no longer in the listing, so an old link always opens its current state; a repair queues its events' pages for the next publish.
+
+## [1.6.26] - 2026-12-03
+
+When the repair splits an event, its id stays with the story its page and notices were about (the part with its title, else with most of its reports), so links and notification threads keep pointing at the right story.
+
+## [1.6.25] - 2026-12-03
+
+The repair script gains a read-only `--audit` that lists events today's clustering rules would split, telling a real split from a mere change of id; a split that keeps an event's id now asks where its job records go instead of leaving them on the wrong event.
+
 ## [1.6.24] - 2026-12-02
 
 An entry that was already an archive when first collected (published 90+ days earlier) is context only — it opens, joins and merges no event; and one bulletin never merges two stories first reported more than 180 days apart.

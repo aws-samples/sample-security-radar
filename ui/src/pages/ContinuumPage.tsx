@@ -388,7 +388,7 @@ function Resources({ resources }: { resources: { kind: string; id: string; name:
   return (
     <section className="ct-sec" aria-labelledby="ct-rs-h2">
       <h2 id="ct-rs-h2" className="ct-h2"><span className="ct-step">L3</span> 运行在哪 <span className="ct-en">RESOURCES</span>
-        <span className="ct-aside">Continuum 代码扫描在 ap-northeast-1 无端点，环境位于 us-east-1</span></h2>
+        <span className="ct-aside">Continuum 代码扫描只在 us-east-1 有端点，环境位于 us-east-1</span></h2>
       {groups.length === 0 ? <NoData>没有登记的 AWS 资源</NoData> : (
         <div className="ct-regions">
           {groups.map(g => (

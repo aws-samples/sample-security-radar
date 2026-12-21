@@ -230,6 +230,10 @@ def match(stmt: dict[str, Any], req: Request, ip_sets: dict[str, list[str]] | No
             return None
         addr = ipaddress.ip_address(req.ip)
         return any(addr in ipaddress.ip_network(c, strict=False) for c in cidrs)
+    arg = (s["FieldToMatch"].get("SingleQueryArgument") or {}).get("Name")
+    if arg is not None and len(arg) > Limits.WAF_QUERY_ARG_NAME_MAX:
+        # a hard AWS limit checked here like SearchString: such a rule fails CheckCapacity for the whole pack
+        raise ValueError(f"query argument name is {len(arg)} characters, AWS allows {Limits.WAF_QUERY_ARG_NAME_MAX}")
     raw = field(s["FieldToMatch"], req)
     if raw is _OVERSIZE:
         return True

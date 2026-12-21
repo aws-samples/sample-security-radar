@@ -24,7 +24,7 @@ from boto3.dynamodb.conditions import Key
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import keys, pipeline, removals, respond, signals, timeutil
+from radar import keys, pipeline, publish, region, removals, respond, signals, timeutil
 from radar.dynamo import DynamoStore
 from radar.model import Event, Item, RawItem
 from radar.registry import BY_ID
@@ -116,7 +116,7 @@ def replay(items: list[Item], now) -> MemoryStore:
     return mem
 
 
-def adopt(old: dict[str, Event], new: dict[str, Event], by_id: dict[str, Item], now) -> None:
+def adopt(old: dict[str, Event], new: dict[str, Event], by_id: dict[str, Item], now, leave_context: bool = False) -> None:
     """Items the replay leaves unattached keep their story: a context-only report (or one revised into one after it
     attached — live: Odaily's 「Specter：已冻结币安黑客资金…」) can only attach through hard links on replay, but it was
     in an event, so it goes to the new event holding most of that event's items. Never drop a report."""
@@ -129,6 +129,13 @@ def adopt(old: dict[str, Event], new: dict[str, Event], by_id: dict[str, Item], 
     placed |= archive
     for oev in old.values():
         orphans = [i for i in oev.item_ids if i not in placed and i in by_id]
+        # --leave-context: a context report today's rules attach nowhere stays out, as the live cycle leaves a new one
+        # (12-09: ev_3920146e28fed33e — 283 of 354 market reports chained in before the 12-08 own-page fix; adopted,
+        # their lent keys stay indexed and the event kept growing). Stored, in no event; eventful orphans still adopted.
+        if leave_context and (ctx := [i for i in orphans if not by_id[i].eventful]):
+            print(f"  {len(ctx)} context report(s) of {oev.event_id} attach nowhere today — left out (--leave-context)")
+            placed |= set(ctx)
+            orphans = [i for i in orphans if by_id[i].eventful]
         if not orphans:
             continue
         home = max(new.values(), key=lambda ev: len(set(ev.item_ids) & set(oev.item_ids)), default=None)
@@ -162,11 +169,100 @@ def fold_strays(new: dict[str, Event], by_id: dict[str, Item], now, old: dict[st
     new[home.event_id] = home
 
 
+def keep_ids(old: dict[str, Event], new: dict[str, Event]) -> list[tuple[str, str]]:
+    """Targeted repair only: a repaired event's id stays with the story its page and notices were about — the part
+    whose title is the event's title, else the part holding most of its reports (ties: the earliest first report).
+    If another part holds the id (it was seeded by its first report), the two swap ids. Ids are seeded by an event's
+    first report, and a split moves that report to whichever story it belongs to:
+      · 12-03 dry run, CyberConnect (72 reports, a Lark P0 thread): its first report was a merged-in OpenJDK story, the
+        id would have been removed and the thread told the story moved to OpenJDK;
+      · Gonka AI (40): the id stayed on a 6-report Abraxas story, and Gonka's page, threads and job records with it;
+      · React RSC (180): React keeps the id with 34 reports — the title subscribers saw — and PHP2Shell its own 145.
+    Returns the renames as (replay id, written id); `new` is renamed in place."""
+    import dataclasses
+    renamed: list[tuple[str, str]] = []
+    for oid, was in old.items():
+        mine = set(was.item_ids)
+        taken = {to for _, to in renamed}
+        parts = [e for e in new.values() if mine & set(e.item_ids)
+                 and (e.event_id == oid or (e.event_id not in old and e.event_id not in taken))]
+        if not parts:
+            continue
+        titled = [e for e in parts if e.title == was.title]
+        owner = titled[0] if len(titled) == 1 else min(parts, key=lambda e: (-len(mine & set(e.item_ids)), e.first_seen))
+        if owner.event_id == oid:
+            continue
+        rid, holder = owner.event_id, new.pop(oid, None)
+        new[oid] = dataclasses.replace(new.pop(rid), event_id=oid)
+        renamed.append((rid, oid))
+        if holder is not None:          # the part the seed gave the id to takes the owner's replay id
+            new[rid] = dataclasses.replace(holder, event_id=rid)
+            renamed.append((oid, rid))
+    return renamed
+
+
 def respond_dest(was: Event, owner: dict[str, str]) -> str | None:
     """Where a removed event's respond state (AWS job records) goes: the event now holding the first of its reports
     that is still placed. Not simply its first report — an archive entry left unattached holds no event (12-02 dry run:
     the Git event's first report was a 2025 ALAS2023 bulletin, and its job records would have been dropped)."""
     return next((owner[i] for i in was.item_ids if i in owner), None)
+
+
+def respond_returns(new: dict[str, Event], states: dict[str, dict]) -> dict[str, list[str]]:
+    """Kept events whose respond state (AWS job records) was folded in from an event this replay re-creates: kept id →
+    the re-created ids. Live 2026-12-03: PHP2Shell (ev_9d36…) was merged into a React RSC event before the 180-day rule;
+    the replay splits them and PHP2Shell gets its id back, but the React event keeps its id — so the removal rule never
+    fires and PHP2Shell's Continuum findings, PRs and Security Agent review would stay on the React page. merge_states
+    keeps no per-origin split, so where it goes is the reviewer's call (--respond-to / --respond-stay), never a guess."""
+    out = {}
+    for eid, st in states.items():
+        back = [m for m in (st or {}).get("merged_from") or [] if m in new and m != eid]
+        if eid in new and back:
+            out[eid] = back
+    return out
+
+
+def respond_decisions(args_to: list[str], args_stay: list[str], returns: dict[str, list[str]]) -> tuple[dict[str, str], list[str]]:
+    """(--respond-to KEPT=DEST moves, ids still undecided). DEST must be one of the ids the replay re-creates."""
+    moves = {}
+    for x in args_to:
+        kept, _, dest = x.partition("=")
+        if kept not in returns or dest not in returns[kept]:
+            raise SystemExit(f"--respond-to {x}: {kept} has no respond state from {dest or '?'} in this replay "
+                             f"(choices: {returns})")
+        moves[kept] = dest
+    return moves, [k for k in returns if k not in moves and k not in args_stay]
+
+
+def split_kind(was: Event, new: dict[str, Event]) -> str:
+    """What replaying one event alone under today's rules does to it (--audit):
+    'same' — one story, its id kept; 'reseed' — the same reports under a new id (the first report changed: an archive
+    left unattached, a re-dated item) — not wrong, and repairing it would break links and notify threads, so it is left;
+    'split' — today's rules see ≥ 2 stories of ≥ Limits.AUDIT_SPLIT_MIN_ITEMS reports each (the 12-03 React RSC event
+    held PHP2Shell: 34 + 145 reports, first reports 320 days apart) — a per-event repair to review."""
+    from radar.limits import Limits
+    big = [e for e in new.values() if len(e.item_ids) >= Limits.AUDIT_SPLIT_MIN_ITEMS]
+    if len(big) >= 2:
+        return "split"
+    return "same" if was.event_id in new else "reseed"
+
+
+def replay_one(store, was: Event, now) -> dict[str, Event]:
+    """The --event replay of one event (no --split): its reports re-keyed, replayed, adopted, strays folded back."""
+    items = [rekey(i) for i in store.get_items(was.item_ids)]
+    by_id = {i.item_id: i for i in items}
+    new = {eid: Event.from_dict(d) for eid, d in replay(items, now).events.items()}
+    adopt({was.event_id: was}, new, by_id, now)
+    fold_strays(new, by_id, now, {was.event_id: was})
+    return new
+
+
+def queue_pages(store, ids, at: str) -> None:
+    """The next publish rewrites these pages, even outside the listing (publish.build): a repaired event's old page is
+    still linked from sent messages, and a full publish rebuilds only the listing (live 12-03: 8 of 44 repaired events
+    kept a pre-repair page). Added to the publish ledger, never replacing what a deferred run left there."""
+    led = store.get_source_state(publish.PENDING_KEY)
+    store.put_source_state(publish.PENDING_KEY, {**led, "ids": sorted(set(led.get("ids") or []) | set(ids)), "at": at})
 
 
 def _tx(ev: Event) -> list[str]:
@@ -198,9 +294,19 @@ def main() -> int:
     ap.add_argument("--split", action="store_true",
                     help="with --event: the event holds several stories — keep every one-report event the replay splits "
                          "off (the default folds them back into the largest, which is right for a story that lost a report)")
+    ap.add_argument("--leave-context", action="store_true",
+                    help="with --event: context-only reports the replay attaches nowhere are left out of every event "
+                         "(the default adopts them into the largest successor, which keeps a soup's lent keys indexed)")
+    ap.add_argument("--respond-to", action="append", default=[], metavar="KEPT=DEST",
+                    help="a kept event's respond state came from DEST, which the replay re-creates: move it there")
+    ap.add_argument("--respond-stay", action="append", default=[], metavar="KEPT",
+                    help="… or leave it on the kept event")
+    ap.add_argument("--audit", action="store_true",
+                    help="read-only: replay each event updated since --since (≥ --min-items reports) alone and list the "
+                         "ones today's rules split (and the ones they would only re-seed)")
     args = ap.parse_args()
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
-    sess = boto3.Session(region_name="ap-northeast-1")
+    sess = boto3.Session(region_name=region.name())
     if args.apply:
         sfn = sess.client("stepfunctions")
         running = sfn.list_executions(stateMachineArn=out["StateMachineArn"], statusFilter="RUNNING")["executions"]
@@ -213,6 +319,18 @@ def main() -> int:
         old = {e.event_id: e for e in (store.get_event(x) for x in args.event) if e}
     else:
         old = {e.event_id: e for e in store.events_updated_since(f"{args.since}T00:00:00Z") if e.domain == args.domain}
+    if args.audit:
+        now, counts = timeutil.now(), {"same": 0, "reseed": 0, "split": 0}
+        old = {e.event_id: e for e in store.events_updated_since(f"{args.since}T00:00:00Z")} if not args.event else old
+        for was in sorted((e for e in old.values() if len(e.item_ids) >= args.min_items), key=lambda e: -len(e.item_ids)):
+            new = replay_one(store, was, now)
+            kind = split_kind(was, new)
+            counts[kind] += 1
+            if kind != "same":
+                parts = ", ".join(f"{e.event_id} {len(e.item_ids)}" for e in sorted(new.values(), key=lambda e: -len(e.item_ids))[:5])
+                print(f"{kind:6} {was.event_id} {was.domain:8} {was.severity} {len(was.item_ids):4d}  {was.title[:50]}  → {parts}")
+        print(f"audited {sum(counts.values())}: {counts} (read-only; repair a split with --domain D --event ID)")
+        return 0
     if args.dump:
         keep = [e for e in old.values() if len(e.item_ids) >= args.min_items]
         stored = sorted(store.get_items(sorted({i for e in keep for i in e.item_ids})),
@@ -236,9 +354,12 @@ def main() -> int:
     now = timeutil.now()
     mem = replay(items, now)
     new = {eid: Event.from_dict(d) for eid, d in mem.events.items()}
-    adopt(old, new, {i.item_id: i for i in items}, now)
+    adopt(old, new, {i.item_id: i for i in items}, now, leave_context=args.leave_context and bool(args.event))
     if args.event and not args.split:
         fold_strays(new, {i.item_id: i for i in items}, now, old)
+    if args.event:
+        for frm, to in keep_ids(old, new):
+            print(f"  replay {frm} written as {to}: an id stays with the story its page and notices were about")
 
     changed = changed_events(old, new)
     removed = [eid for eid in old if eid not in new]
@@ -268,6 +389,14 @@ def main() -> int:
     if stranded:
         print(f"  ! respond state of {stranded} has no event to move to — nothing written (never drop job records)")
         return 1
+    returns = respond_returns(new, {eid: store.get_response(eid) for eid in old if eid in new})
+    for kept, back in returns.items():
+        print(f"  {kept} kept; its respond state was merged from {back}, which this replay re-creates")
+    back_moves, undecided = respond_decisions(args.respond_to, args.respond_stay, returns)
+    if undecided:
+        print(f"  ! decide where the respond state of {undecided} goes: --respond-to KEPT=DEST or --respond-stay KEPT"
+              " — nothing written")
+        return 1
     if not args.apply:
         print("dry run — nothing written (add --apply)")
         return 0
@@ -288,6 +417,10 @@ def main() -> int:
     for eid, (dest, resp) in moves.items():
         store.put_response(dest, respond.merge_states(dest, store.get_response(dest), eid, resp))
         store.delete_response(eid)
+    for kept, dest in back_moves.items():
+        store.put_response(dest, respond.merge_states(dest, store.get_response(dest), kept, store.get_response(kept)))
+        store.delete_response(kept)
+        print(f"  respond state {kept} → {dest}")
     # key index: drop every row of the touched events, write the new ones
     stale = 0
     for eid in set(changed) | set(removed):
@@ -298,6 +431,7 @@ def main() -> int:
         store.add_keys(eid, new[eid].keys)
     left = [r for eid in removed for k in old[eid].keys
             for r in table.query(KeyConditionExpression=Key("pk").eq(f"KEY#{k}"))["Items"] if r["sk"] == f"EVENT#{eid}"]
+    queue_pages(store, changed, at)
     print(f"applied: {len(changed)} events written, {len(removed)} removed, {stale} index rows dropped "
           f"(left pointing at removed events: {len(left)}). Next: a full publish.")
     return 0

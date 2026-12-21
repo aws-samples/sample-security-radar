@@ -235,12 +235,20 @@ def entity_tokens(text: str) -> set[str]:
         k = entity_key(m)
         if k:
             toks.add(k)
-    for m in _CAP_WORD.findall(text):
-        t = m.lower()
-        if t not in _ENTITY_STOP:
-            toks.add(t)
+    toks |= {m.lower() for m in _CAP_WORD.findall(text)}
     toks |= {v for zh, v in CEX_ZH.items() if zh in text}
-    return toks - MATCH_STOP - COMMON_WORDS
+    return {t for t in toks if not _stop(t)} - MATCH_STOP       # one stop check, every kind of token
+
+
+def _stop(t: str) -> bool:
+    """A stop word in any inflection is a stop word: the list holds 「wallet」, 「network」, 「exploit」, a Title-Case
+    headline writes 「Wallets」, 「Networks」, 「Exploits」. Live 2026-12-03: FATF's 「… Crypto Wallets Linked to Global
+    Scam Networks」 joined the Unocoin theft through tok:wallets (「81,000 Wallets Show $0」)."""
+    stops = _ENTITY_STOP | COMMON_WORDS
+    # a stem of ≥ 4 letters only: 「aes」 → 「a」, 「aid」 → 「ai」, 「mars」 → 「mar」, 「ones」 → 「on」 are names or words of
+    # their own (12-08 recluster-plan review: AES lost its key in 3 reports)
+    return t in stops or any(t.endswith(sfx) and len(t) - len(sfx) >= 4 and t[: -len(sfx)] in stops
+                             for sfx in ("s", "es", "ed", "d", "ing"))
 
 
 # ASCII lookarounds for the same reason (「PHP2Shell漏洞遭利用」 yielded no token)

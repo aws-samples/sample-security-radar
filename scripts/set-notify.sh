@@ -31,6 +31,6 @@ tmp=$(mktemp); chmod 600 "$tmp"; trap 'rm -f "$tmp"' EXIT   # a secret-holding t
 # ids and channels only — targets and secrets stay out of the terminal
 echo "subscriptions: $(jq -r '[.subscriptions[] | "\(.id) (\(.channel))"] | join(", ") | if . == "" then "none" else . end' "$tmp")" \
      "· rollout $(jq -r .rollout "$tmp")"
-aws secretsmanager put-secret-value --region ap-northeast-1 --secret-id "$(out NotifySecretArn)" \
+aws secretsmanager put-secret-value --region "$RADAR_REGION" --secret-id "$(out NotifySecretArn)" \
   --secret-string "file://$tmp" --query VersionId --output text >/dev/null
 echo "NotifyConfig updated — a new subscription's first cycle records a baseline (no replay of old events), then pushes"

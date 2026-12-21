@@ -26,7 +26,7 @@ def _sandbox(tmp: Path) -> tuple[Path, dict[str, str]]:
     (repo / "infra").mkdir()
     bin_.mkdir(); cap.mkdir()
     shutil.copy(ROOT / "scripts" / "destroy-stage.sh", repo / "scripts")
-    (repo / "scripts" / "lib.sh").write_text('SUFFIX="-$STAGE"\nout() { case "$1" in RequirementPackId) echo PACK;; '
+    (repo / "scripts" / "lib.sh").write_text('SUFFIX="-$STAGE"\nexport RADAR_REGION=ap-southeast-1\nout() { case "$1" in RequirementPackId) echo PACK;; '
                                              'AgentSpaceId) echo SPACE;; esac; }\n')
     for name, body in (("uv", UV), ("npx", NPX)):
         f = bin_ / name
@@ -43,7 +43,7 @@ def test_destroy_stage_runs_its_cleanup_program_and_reaches_cdk_destroy(tmp_path
     assert r.returncode == 0, r.stderr
     assert "command not found" not in r.stderr
     prog = (cap / "heredoc").read_text()                       # the Python went to python's stdin, with its args
-    assert prog.startswith("import sys, boto3") and "delete_environment" in prog
+    assert prog.startswith("import os, sys, boto3") and "delete_environment" in prog
     assert "destroy SecurityRadar-t1 SecurityRadarMitigateDemo-t1 SecurityRadarRelay*-t1 SecurityRadarContinuum-t1 -c stage=t1 --force" \
         in (cap / "npx").read_text()
 

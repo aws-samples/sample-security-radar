@@ -768,9 +768,27 @@ def test_the_rolling_window_has_a_total_span_cap():
     day = datetime(2026, 11, 1, 18, 54, tzinfo=UTC)
     for n in range(1, 10):                                                           # a report every 2.5 days …
         t = day + timedelta(days=2.5 * n)
-        pipeline.ingest([_web3("cointelegraph", f"Binance hack: attacker moves ${n}0M more stolen funds", timeutil.iso(t), t)], store, t)
+        pipeline.ingest([_web3("cointelegraph", f"Binance hot wallet drained, ${n}0M stolen", timeutil.iso(t), t)], store, t)
     evs = _web3_events(store)
     assert len(evs) == 2 and evs[1]["first_seen"] > "2026-11-19"                     # … opens a new event past 21 days
+
+
+def test_the_attackers_moves_join_the_theft_past_the_span_cap():
+    """Live 2026-12-15: 46 days after the Binance theft's first report, 「币安黑客分 54 笔转出 1,910 万美元 ETH」 and
+    "Address Linked to Binance Hack Moves 11,898 Ether" opened an event of their own (past ENTITY_SPAN_DAYS, no loss figure
+    for _same_loss_later) and the moved amounts became its loss. A follow-up of the attack joins the theft; a headline
+    stating a loss of its own still opens a new event."""
+    store = MemoryStore()
+    _binance_open_event(store)
+    t = datetime(2026, 12, 14, 9, tzinfo=UTC)
+    pipeline.ingest([_web3("cointelegraph", "Address Linked to Binance Hack Moves 11,898 Ether Worth $16.3 Million",
+                           "2026-12-14T08:00:00Z", t),
+                     _web3("panews", "币安黑客分 54 笔转出 1,910 万美元 ETH", "2026-12-14T08:30:00Z", t)], store, t)
+    [ev] = _web3_events(store)
+    assert len(ev["item_ids"]) == 4
+    t2 = t + timedelta(days=1)
+    pipeline.ingest([_web3("cointelegraph", "Binance hot wallet drained again, $40M stolen", timeutil.iso(t2), t2)], store, t2)
+    assert len(_web3_events(store)) == 2
 
 
 def test_a_vulnerability_event_does_not_stay_open_to_its_vendor_name():
@@ -874,7 +892,8 @@ def test_a_hack_database_record_for_another_victim_does_not_join_a_big_incident(
              url="https://panews.example/b1", when="2026-10-30T08:00:00Z"),
     ], store, FETCHED)
     (binance,) = [e for e, v in store.events.items() if "Binance CEX" in v["entities"]]
-    assert any(k.startswith("amt:") for k in store.events[binance]["keys"])     # the live precondition: Mercado's figure
+    # the live precondition was Mercado's figure lent to Binance; since 12-21 an amount is only its own loss's door
+    assert "amt:49000000" not in store.events[binance]["keys"]                 # (pipeline._lent_keys)
     pipeline.ingest([_raw("defillama_hacks", "Mercado Bitcoin — Signing Capability Compromise", "Mercado Bitcoin hack",
                           url="https://defillama.example/mercado", extra={"entity": "Mercado Bitcoin", "amount_usd": 4.9e7},
                           when="2026-10-30T12:00:00Z")], store, FETCHED)     # inside the window: Binance is reported hourly

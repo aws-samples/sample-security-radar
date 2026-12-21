@@ -44,7 +44,7 @@ def test_a_moved_report_leaves_with_its_keys_and_both_events_are_recomputed(stor
     assert out == {"from": src.event_id, "to": b.event_id, "removed": False}
     assert moved not in a.item_ids and b.item_ids == [moved] and len(a.item_ids) == len(src.item_ids) - 1
     # an event's keys are exactly what its reports contribute — and the index agrees, row for row
-    assert a.keys == moves.event_keys(store.get_items(a.item_ids)) == rows(store, a.event_id)
+    assert a.keys == moves.event_keys(store.get_items(a.item_ids), a) == rows(store, a.event_id)
     assert b.keys == sorted(own) == rows(store, b.event_id)
     gone = own - set(a.keys)
     assert gone and all(a.event_id not in store.event_ids_for_key(k) for k in gone)
@@ -72,7 +72,7 @@ def test_a_report_moves_into_an_existing_event_and_a_replay_keeps_it_there(store
     moved = src.item_ids[0]
     moves.move_item(store, moved, src.event_id, dst.event_id, NOW)
     got = store.get_event(dst.event_id)
-    assert moved in got.item_ids and got.keys == moves.event_keys(store.get_items(got.item_ids)) == rows(store, dst.event_id)
+    assert moved in got.item_ids and got.keys == moves.event_keys(store.get_items(got.item_ids), got) == rows(store, dst.event_id)
     # a replay (scripts/recluster_web3.py) re-attaches stored reports in order: the rules would return the moved one to
     # the event of its story, the pin sends it to the event it was moved to — opened by it when not there yet
     fresh, res = MemoryStore(), pipeline.IngestResult()

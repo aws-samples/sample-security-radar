@@ -20,7 +20,7 @@ import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import duplabels, timeutil
+from radar import duplabels, region, timeutil
 from radar.dynamo import DynamoStore
 
 
@@ -35,7 +35,7 @@ def main() -> int:
     ap.add_argument("--report", action="store_true")
     args = ap.parse_args()
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
-    store = DynamoStore(boto3.Session(region_name="ap-northeast-1").resource("dynamodb").Table(out["TableName"]))
+    store = DynamoStore(boto3.Session(region_name=region.name()).resource("dynamodb").Table(out["TableName"]))
     labels = store.get_source_state(duplabels.KEY)
     judged = store.get_source_state("__cluster_judge__").get("pairs") or {}
     if args.report:

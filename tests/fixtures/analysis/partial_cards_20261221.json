@@ -1,0 +1,360 @@
+[
+ {
+  "event": "ev_1b9646fa3b9fb33b",
+  "section": "bluf",
+  "sentence": {
+   "text": "TRM Labs 称 2026 年加密货币被盗接近 90 亿美元,创下纪录,需要立即关注。",
+   "cite": [
+    "it_e56dc36273db1fbc"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "reported",
+   "cves": [],
+   "amount": 9000000000.0
+  },
+  "evidence": [
+   {
+    "item_id": "it_e56dc36273db1fbc",
+    "title": "A Record Year for Crypto Hacks, With Nearly USD 9 Billion Stolen | TRM Labs",
+    "text": "Hackers stole nearly USD 9 billion in crypto in 2026, a record. See how small code exploits and one theft drove crypto hack losses.",
+    "published_at": "2026-12-14T15:00:00Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_df13fe69288cf042",
+  "section": "bluf",
+  "sentence": {
+   "text": "NEAR Intents 在 BSC 上的跨链桥逻辑漏洞已被利用,损失约380万美元,服务现已恢复。",
+   "cite": [
+    "it_dc4d55a930242eaf",
+    "it_ec48682fe2b9d893"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "confirmed",
+   "cves": [],
+   "amount": 3800000.0
+  },
+  "evidence": [
+   {
+    "item_id": "it_dc4d55a930242eaf",
+    "title": "NEAR Intents — Bridge Logic Flaw",
+    "text": "NEAR Intents Bridge & Cross-Chain Bridge Logic Flaw on BSC",
+    "published_at": "2026-10-01T00:00:00Z"
+   },
+   {
+    "item_id": "it_ec48682fe2b9d893",
+    "title": "NEAR Intents Restored After $3.8M Exploit, Fallout Confined to USDT on BSC",
+    "text": "NEAR Intents Restored After $3.8M Exploit, Fallout Confined to USDT on BSC CoinMarketCap",
+    "published_at": "2026-12-10T02:40:13Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_c8a2da121abc6e4f",
+  "section": "actions",
+  "sentence": {
+   "text": "将 PHP 升级到已修复版本:8.2 系列升至 8.2.37 或更高,8.3 升至 8.3.38,8.4 升至 8.4.29,8.5 升至 8.5.14,8.6 升至 8.6.1。",
+   "cite": [
+    "it_17d78f50398063b1"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "poc",
+   "cves": [
+    "CVE-2026-150630",
+    "CVE-2026-151070",
+    "CVE-2026-151113"
+   ],
+   "amount": null
+  },
+  "evidence": [
+   {
+    "item_id": "it_17d78f50398063b1",
+    "title": "CVE-2026-151070 MySQL string escaping bypass with the gb18030 charset can lead to SQL injection",
+    "text": "MySQL string escaping bypass with the gb18030 charset can lead to SQL injection.\n\nThe MySQL native driver (mysqlnd) does not escape a gb18030 lead byte that is not followed by a valid continuation, so the MySQL server can combine it with the backslash that PHP adds in front of a following quote. On a connection that uses the gb18030 character set, an attacker who controls a string that is escaped with mysqli_real_escape_string() or PDO::quote(), or bound to a PDO_MySQL emulated prepared statement (the default), can end the string literal and inject SQL, which can expose or modify data in the database. Statements prepared on the server and other connection character sets are not affected.\n\nThis issue affects PHP versions before 8.2.37, 8.3.* before 8.3.38, 8.4.* before 8.4.29, 8.5.* before 8.5.14 and 8.6.* before 8.6.1.",
+    "published_at": "2026-12-17T14:16:58Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_acc0182e8b68d9ef",
+  "section": "exploitation",
+  "sentence": {
+   "text": "CISA KEV 已收录这两个漏洞,条目分别发布于 2026-07-14 和 2026-07-16。",
+   "cite": [
+    "it_0c17115721b8f679",
+    "it_edcd29cf7a9e33b7"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "confirmed",
+   "cves": [
+    "CVE-2026-56164",
+    "CVE-2026-58644"
+   ],
+   "amount": null
+  },
+  "evidence": [
+   {
+    "item_id": "it_0c17115721b8f679",
+    "title": "CVE-2026-56164 Microsoft SharePoint Server: Microsoft SharePoint Server Missing Authentication for Critical Function Vulnerability",
+    "text": "Microsoft SharePoint contains a missing authentication for critical function vulnerability that allows an unauthorized attacker to elevate privileges over a network.",
+    "published_at": "2026-07-14T00:00:00Z"
+   },
+   {
+    "item_id": "it_edcd29cf7a9e33b7",
+    "title": "CVE-2026-58644 Microsoft SharePoint: Microsoft SharePoint Deserialization of Untrusted Data Vulnerability",
+    "text": "Microsoft SharePoint contains a deserialization of untrusted data vulnerability that allows an unauthorized attacker to execute code over a network.",
+    "published_at": "2026-07-16T00:00:00Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_8542cd54b5c36d52",
+  "section": "impact",
+  "sentence": {
+   "text": "SlowMist 估算此次损失约为 404,500 美元,按代码认定的最新无争议数字约为 40 万美元。",
+   "cite": [
+    "it_bbc835efb9daffde"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "reported",
+   "cves": [],
+   "amount": 400000.0
+  },
+  "evidence": [
+   {
+    "item_id": "it_bbc835efb9daffde",
+    "title": "Panoptic Halts V2 Options Markets After Funds Drained",
+    "text": "Security firm SlowMist estimated losses at about $404,500. Ethereum records show a wallet linked to the incident deposited 231.1 ETH into Tornado Cash.... Read the full story at The Defiant",
+    "published_at": "2026-12-19T08:55:43Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_eb4a0eca2f57c0a9",
+  "section": "unknowns",
+  "sentence": {
+   "text": "现有证据未提供 CVE-2026-15415 的任何细节,其影响范围和修复方式尚不明确。",
+   "cite": [
+    "it_473d05cfff3a8d23"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "poc",
+   "cves": [
+    "CVE-2026-141517",
+    "CVE-2026-142134",
+    "CVE-2026-15415"
+   ],
+   "amount": null
+  },
+  "evidence": [
+   {
+    "item_id": "it_473d05cfff3a8d23",
+    "title": "CVE-2026-141517 - Improper resolution of path equivalence in the containment of Strands Box on macOS",
+    "text": "Bulletin ID: 2026-207-AWS Publication Date: 12/02/2026 11:30 AM PST Description: We identified CVE-2026-141517, an issue in the private state protection of Strands Box on macOS. Box's check that refuses filesystem grants overlapping its own private state compared paths as text, so a grant that reaches that state through an alternate path spelling was accepted. Combined with replacement of the containment helper when a later launch rebuilds it, this might allow a local actor who controls a sandboxed workload to run code as the invoking user outside the sandbox. Impacted versions: < 0.2.0 Refer to the article for the most up-to-date and complete information.",
+    "published_at": "2026-12-02T20:15:37Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_4afe0007d6f1995a",
+  "section": "impact",
+  "sentence": {
+   "text": "受影响范围为 26.0.0 至 26.15.1 之前的 Node.js 26，以及 27.0.0-alpha.0.3.0 及以下的 27 alpha 构建，22.x 和 24.x 不受影响。",
+   "cite": [
+    "it_e1896207c444fdd0",
+    "it_f413c0a4af18df8e"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "poc",
+   "cves": [
+    "CVE-2026-143945"
+   ],
+   "amount": null
+  },
+  "evidence": [
+   {
+    "item_id": "it_e1896207c444fdd0",
+    "title": "【漏洞通告】Node.js JSON.parse() 释放后重用致远程代码执行漏洞(CVE-2026-143945)",
+    "text": "深瞳漏洞实验室 2026-12-18 17:37 北京 2026年12月18日，深瞳漏洞实验室监测到一则Node.js组件存在远程代码执行漏洞的信息，漏洞编号：CVE-2026-143945，漏洞威胁等级：严重。 漏洞名称： Node.js JSON.parse() 释放后重用致远程代码执行漏洞(CVE-2026-143945) 组件名称： Node.js 影响范围： 26.0.0 <= Node.js < 26.15.1 27.0.0-alpha.0.0 <= Node.js <= 27.0.0-alpha.0.3.0 漏洞类型： 远程代码执行 利用条件： 1、用户认证：否 2、前置条件：应用运行于 Node.js 26（< 26.15.1）或 27 alpha（<= 27.0.0-alpha.0.3.0）；存在接收并解析攻击者可控 JSON 的路径（如 JSON.parse() 或框架 JSON 正文解析器） 3、触发方式：远程 综合评价： 综合评定利用难度：一般，无需授权即可触发崩溃；RCE 需满足特定条件（端点回显解析结果、目标为特定构建、直连无反向代理）。 综合评定威胁等级：严重，可导致未认证远程代码执行。 官方解决方案： 已发布 漏洞分析 组件介绍 Node.js 是由 OpenJS Foundation 维护、基于 Chrome V8 JavaScript 引擎的开源跨平台 JavaScript 运行时，广泛用于服务端应用开发。 漏洞简介 2026年12月18日，深瞳漏洞实验室监测到一则Node.js组件存在远程代码执行漏洞的信息，漏洞编号：CVE-2026-143945，漏洞威胁等级：严重。 Node.js 26 内置的 V8 JSON 解析器在解析深层嵌套的畸形 JSON 文档时，JsonParser::ParseJsonValue() 的多条语法错误路径未展开 continuation stack 即提前返回，导致 HandleScope 乱序关闭、仍在使用的 handle block 被释放复用，进程内存被破坏。 调用按预期抛出 SyntaxError，即使捕获错误进程仍带损坏内存运行。远程未认证攻击者发送构造的 JSON 即可致进程崩溃，特定条件下可执行任意代码。 影响范围 目前受影响的Node.js版本： 26.0.0 <= Node.js < 26.15.1 27.0.0-alpha.0.0 <= Node.js <= 27.0.0-alpha.0.3.0 解决方案 官方修复建议 Node.js 26版本升级至 26.15.1 或更高版本；Node.js 27 alpha 用户升级至 27.0.0-alpha.0.4.0 或更高。Node.js 22、24 不受影响。升级后重启所有 Node.js 进程，包括长期运行的服务与基于旧",
+    "published_at": "2026-12-18T09:37:00Z"
+   },
+   {
+    "item_id": "it_f413c0a4af18df8e",
+    "title": "Node.js 26 is vulnerable to RCE",
+    "text": "Posted by a maintainer on Dec 17 Node.js 26.15.1 is now available and addresses a critical severity vulnerability to remote code execution via memory corruption in `JSON.parse()` of malformed nested input (CVE-2026-143945 < https://www.cve.org/CVERecord?id=CVE-2026-143945 >). Users of the 26.x release line should upgrade to 26.15.1 or later. Node.js 24.x and 22.x are not affected. More details in...",
+    "published_at": "2026-12-17T21:22:42Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_b260ac5b12603fe4",
+  "section": "impact",
+  "sentence": {
+   "text": "对 nistp256,32 位系统约需 1500 次连接,64 位系统约需 150 万次连接,且该时序差异在网络上可被观察到。",
+   "cite": [
+    "it_262c18479ead6edf"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "poc",
+   "cves": [
+    "CVE-2026-146431"
+   ],
+   "amount": null
+  },
+  "evidence": [
+   {
+    "item_id": "it_262c18479ead6edf",
+    "title": "CVE-2026-146431 - Dropbear SSH ECDSA Timing Side-Channel Information Disclosure",
+    "text": "CVE ID : CVE-2026-146431 Published : Dec. 9, 2026, 4:51 p.m. | Description : Dropbear SSH before 2026.95 allows rapid extraction of private keys over a network, in part because ECDSA signing in libtomcrypt leaks information through timing. This can allow extracting host private keys or user authentication keys, by making a number of connections and observing timing differences. On 32-bit systems about 1500 connections are required, and on 64-bit systems about 1.5 million, for nistp256. The timing difference is feasible to observe over a network. (If Dropbear SSH is linked against libtomcrypt from an OS, then a patched libtomcrypt is required to address this issue.) Severity: 8.7 | HIGH Visit the link for more details, such as CVSS details, affected products, timeline, and more...",
+    "published_at": "2026-12-09T16:51:24Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_b3eb311d8b0a0522",
+  "section": "actions",
+  "sentence": {
+   "text": "使用 9.2.x 的用户应升级到 9.2.17,使用 10.x 的用户应升级到 10.2.2。",
+   "cite": [
+    "it_92a90d33341f5b72",
+    "it_896dc7809de695a4"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "none",
+   "cves": [
+    "CVE-2026-150577"
+   ],
+   "amount": null
+  },
+  "evidence": [
+   {
+    "item_id": "it_92a90d33341f5b72",
+    "title": "CVE-2026-150577 Apache Traffic Server: Duplicated Transfer-Encoding: chunked header lines enable request smuggling",
+    "text": "Apache Traffic Server treats a request with two Transfer-Encoding: chunked field lines as bodyless, so the body is parsed as further requests on the same connection.\n\n\n\nThis issue affects Apache Traffic Server: from 9.2.15 through 9.2.16, from 10.1.4 through 10.1.5, from 10.2.0 through 10.2.1.\n\n\n\nUsers are recommended to upgrade to version 9.2.17 or 10.2.2, which fix the issue.",
+    "published_at": "2026-12-17T12:23:27Z"
+   },
+   {
+    "item_id": "it_896dc7809de695a4",
+    "title": "Apache Traffic Server Hit by 39 Vulnerabilities Enabling Request Smuggling and Access Control Bypass",
+    "text": "Apache has shipped Traffic Server 9.2.17 and 10.2.2 to fix 39 CVEs. They cover HTTP request smuggling, memory corruption and ACL bypass in releases up to 9.2.16, 10.1.5 and 10.2.1. Two score a CVSS v3.1 base of 10.0. Users on 10.1.x should move to 10.2.2. CVE-2026-150577 affects 9.2.15 to 9.2.16, 10.1.4 to 10.1.5 and 10.2.0 […] The post Apache Traffic Server Hit by 39 Vulnerabilities Enabling Request Smuggling and Access Control Bypass appeared first on GBHackers Security | #1 Globally Trusted Cyber Security News Platform .",
+    "published_at": "2026-12-19T06:46:25Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_e5a8c7ce0d4fe480",
+  "section": "impact",
+  "sentence": {
+   "text": "SlowMist 估算损失约 120 万美元,包括约 79.6 万枚 USDT 和约 49.4 万枚 TON。",
+   "cite": [
+    "it_6523480734cde033"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P0",
+   "exploitation": "confirmed",
+   "cves": [],
+   "amount": 1200000.0
+  },
+  "evidence": [
+   {
+    "item_id": "it_6523480734cde033",
+    "title": "EVAA Protocol — Smart Contract Vulnerability",
+    "text": "On December 19, 2026, an attacker exploited an accounting vulnerability in EVAA’s Main Pool lending contract on TON. By depositing ~$90 in tsTON and manipulating incorrect deposit rollbacks across sub-accounts (~390 rounds), the attacker inflated collateral to ~2.2M tsTON equivalent and borrowed ~$1.21M in assets within 72 seconds. Admin keys and oracles were not compromised. The protocol was fully paused.",
+    "published_at": "2026-12-19T00:00:00Z"
+   },
+   {
+    "item_id": "it_6db065550ac8cd9e",
+    "title": "EVAA Protocol 确认遭遇安全事件，涉及约 79.6 万枚 USDT 及 49.4 万枚 TON，协议已临时冻结",
+    "text": "EVAA Protocol 确认遭遇安全事件，涉及约 79.6 万枚 USDT 及 49.4 万枚 TON，协议已临时冻结\n据 TON 生态借贷协议 EVAA Protocol 公告，协议已确认发生安全事件，团队正与安全专家积极调查根本原因并评估全面影响。根据当前评估，事件涉及约 796,299 枚 USDT 和 494,071 枚 TON。作为预防措施，协议已在调查期间临时冻结，后续将公布更多进展。 —\nlink",
+    "published_at": "2026-12-19T10:41:20Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_d0efcebc8c0b83a7",
+  "section": "actions",
+  "sentence": {
+   "text": "管理员应查阅 Mitel 安全公告 MISA-2026-0015,并应用必要更新。",
+   "cite": [
+    "it_fa37a3f34f1ed8f6"
+   ]
+  },
+  "stored_grounded": true,
+  "facts": {
+   "severity": "P0",
+   "exploitation": "confirmed",
+   "cves": [],
+   "amount": null
+  },
+  "evidence": [
+   {
+    "item_id": "it_fa37a3f34f1ed8f6",
+    "title": "Mitel security advisory (AV26-1227) – Update 2",
+    "text": "Serial Number: AV26-1227 Date: December 3, 2026 Updated: December 18, 2026 As of December 2, 2026, Mitel is affected by a vulnerability in the following products: MiCollab Prior to or equal to 10.3 (10.3.0.18) MiVoice Business Solution Virtual Instance (MiVB SVI) Prior to or equal to R2.1.0.9-2 Mitel indicates that vulnerabilities affecting Mitel MiCollab and MiVoice Business Solution Virtual Instance (MiVB SVI) are being exploited in the wild. Update 1 As of December 17, 2026, Mitel is affected by vulnerabilities in the following products: Update 2 On December 18, 2026, Cybersecurity and Infrastructure Security Agency (CISA) added CVE-2026-146888, CVE-2026-146879, CVE-2026-146868, CVE-2026-146859, CVE-2026-146857, CVE-2026-155117, CVE-2026-155111 and CVE-2026-155112 to their Known Exploited Vulnerabilities (KEV) Catalog. MiCollab Prior to 10.3 HF1 (10.3.0.105) MiVoice Business Solution Virtual Instance (MiVB SVI) Prior to R2.1.0.9-6 Mitel indicates that CVE-2026-146888, CVE-2026-146879, CVE-2026-146868, CVE-2026-146859, CVE-2026-146857, CVE-2026-155117, CVE-2026-155111 and CVE-2026-155112 are exploited in the wild. The Cyber Centre encourages users and administrators to review the",
+    "published_at": "2026-12-18T20:34:47Z"
+   }
+  ]
+ },
+ {
+  "event": "ev_28b22f8d9dc80757",
+  "section": "what",
+  "sentence": {
+   "text": "据报道,有用户通过在Coinbase反复充提BTC,累计免费套取约17,000枚XBT。",
+   "cite": [
+    "it_3efd27e6449af3ef",
+    "it_a18c0865b0a4cd33"
+   ]
+  },
+  "stored_grounded": false,
+  "facts": {
+   "severity": "P1",
+   "exploitation": "reported",
+   "cves": [],
+   "amount": 2000000.0
+  },
+  "evidence": [
+   {
+    "item_id": "it_3efd27e6449af3ef",
+    "title": "有用户利用Coinbase对未上市比特币分叉币XBT的处理机制漏洞，获利约200万美元",
+    "text": "PANews 12月12日消息，据CryptoBriefing报道，有用户利用Coinbase对未上市比特币分叉币XBT的处理机制漏洞，通过循环充提操作累计免费套取约17,000枚XBT，价值约200万美元。此次事件并非Coinbase系统遭入侵，而是源于交易所处理未上架币种的机制。XBT是比特币硬分叉，于2026年8月8日在区块高度961,632上线，源自BIP-110争议，并采用BLAKE2b作为工作量证明算法。目前，大部分提取的XBT已转移至无需身份验证的交易所，相关活动截至12月12日据报仍在进行。批评者呼吁Coinbase及其CEO Brian Armstrong对此作出回应。",
+    "published_at": "2026-12-12T09:41:49Z"
+   },
+   {
+    "item_id": "it_a18c0865b0a4cd33",
+    "title": "Coinbase被指存在分叉币XBT套利漏洞，用户反复存取BTC无偿套取约1.7万枚XBT",
+    "text": "Coinbase被指存在分叉币XBT套利漏洞，用户反复存取BTC无偿套取约1.7万枚XBT\nBlockBeats 消息，12 月 12 日，部分用户据称利用 Coinbase 对比特币分叉币 XBT 的处理机制漏洞，通过反复存入和提取 BTC，免费获取对应的 XBT，累计涉及约 1.7 万枚 XBT，按估算价值约 200 万美元。此次事件并非 Coinbase 系统遭到黑客攻击，而是与该交易平台不支持、未上线 XBT 有关。\nXBT 是比特币的一种硬分叉代币，于 2026 年 8 月 8 日在区块高度 961,632 处启动，源于围绕 BIP-110 的争议，并采用 BLAKE2b 作为工作量证明算法。由于 Coinbase 未支持 XBT，部分用户通过反复在平台存取 BTC，利用分叉链上的交易重放机制，多次获取与 BTC 对应的 XBT，而无需为此支付额外成本。相关活动涉及的多个钱包地址已被公开标记，包括资金来源钱包、所谓的交易重放钱包以及 Coinbase 充值地址。\n大部分被转出的 XBT 已流向无需身份验证的加密货币交易平台。截至 2026 年 12 月 12 日，相关活动仍在持续。所谓「交易重放」是指在缺乏重放保护机制的情况下，一条区块链上的有效交易可能被重新广播至另一条分叉链，从而导致资产被重复转移。对此，批评者呼吁 Coinbase 及其 CEO Brian Armstrong 作出回应，并解决此次套利问题以及比特币分叉期间 BTC 持有者的资产保护问题。\n原文链接\nhttps://m.theblockbeats.info/flash/382542",
+    "published_at": "2026-12-12T15:00:02Z"
+   }
+  ]
+ }
+]

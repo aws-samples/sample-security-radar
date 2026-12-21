@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = 'export AWS_PROFILE=${AWS_PROFILE:-stub-profile}\nout() { printf "arn:fake:%s" "$1"; }\n'
+LIB = 'export AWS_PROFILE=${AWS_PROFILE:-stub-profile}\nexport RADAR_REGION=ap-southeast-1\nout() { printf "arn:fake:%s" "$1"; }\n'
 
 # aws: log argv + env; put-secret-value copies its file:// payload (stdin for /dev/stdin) to $CAP/secret-N
 AWS = r'''#!/usr/bin/env bash
@@ -96,6 +96,8 @@ def test_set_notify_puts_the_push_credentials_in_the_secret_but_never_in_argv(tm
     assert c.invalid == [] and [s.id for s in c.subscriptions] == ["slack", "lark"]
     seen = argv(cap)
     assert "FAKE-SLACK-1" not in seen and "FAKE-LARK-2" not in seen
+    # 12-17: the secret is written in the radar's Region (lib.sh's RADAR_REGION), not a Region written into the script
+    assert "--region\0ap-southeast-1\0" in seen and "ap-northeast-1" not in seen
 
 
 def test_set_notify_leaves_an_absent_channel_out(tmp_path):

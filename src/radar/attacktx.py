@@ -77,6 +77,47 @@ def transfers(receipt: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def compact(receipt: dict[str, Any]) -> dict[str, Any] | None:
+    """A receipt whose Transfer logs outgrow Limits.ATTACKTX_LOGS_MAX_BYTES, kept as what the breakdown reads: per
+    token its transfer count and largest net gainer / loser (`moves`), the most-moved Limits.ATTACKTX_SUMMARY_TOKENS
+    tokens. None when it fits (stored as it is). Live 12-21: one BSC receipt with 951 logs made its event's row 342 KB
+    of DynamoDB's 400 KB — one more tx would have failed the write, and with it the case."""
+    logs = receipt.get("logs")
+    if logs is None or len(json.dumps(logs, separators=(",", ":"))) <= Limits.ATTACKTX_LOGS_MAX_BYTES:
+        return None
+    rows, n, _ = _per_token(receipt)
+    rows.sort(key=lambda r: (-r[1], r[0]))
+    keep = {tok: {"n": c, "gain": [g[0], str(g[1])] if g else None, "loss": [lo[0], str(lo[1])] if lo else None}
+            for tok, c, g, lo in rows[: Limits.ATTACKTX_SUMMARY_TOKENS]}
+    return {k: v for k, v in receipt.items() if k != "logs"} | {"moves": {"n": n, "total": len(rows), "tokens": keep}}
+
+
+def _per_token(receipt: dict[str, Any]) -> tuple[list[tuple[str, int, tuple[str, int] | None, tuple[str, int] | None]], int, int]:
+    """([(token, transfers, (gainer, +net) or None, (loser, -net) or None)], transfers, tokens) from the logs, or from a
+    compacted receipt's `moves`."""
+    s = receipt.get("moves")
+    if s is not None:
+        rows = [(t, d["n"], (d["gain"][0], int(d["gain"][1])) if d.get("gain") else None,
+                 (d["loss"][0], int(d["loss"][1])) if d.get("loss") else None) for t, d in s["tokens"].items()]
+        return rows, int(s["n"]), int(s["total"])
+    moves = transfers(receipt)
+    count: dict[str, int] = {}
+    for m in moves:
+        count[m["token"]] = count.get(m["token"], 0) + 1
+    rows = []
+    for tok, per in net(moves).items():
+        gain = max(per.items(), key=lambda kv: (kv[1], kv[0]))
+        loss = min(per.items(), key=lambda kv: (kv[1], kv[0]))
+        rows.append((tok, count[tok], gain if gain[1] > 0 else None, loss if loss[1] < 0 else None))
+    return rows, len(moves), len(rows)
+
+
+def tokens_of(receipt: dict[str, Any]) -> set[str]:
+    """The ERC-20 tokens a stored receipt moves (its logs, or a compacted receipt's kept tokens)."""
+    s = receipt.get("moves")
+    return set(s["tokens"]) if s is not None else {m["token"] for m in transfers(receipt)}
+
+
 def net(moves: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     """token → address → net raw amount (in − out) inside the transaction."""
     out: dict[str, dict[str, int]] = {}
@@ -100,32 +141,27 @@ def breakdown(tx: str, ch: str, receipt: dict[str, Any], ts: str, meta: dict[str
               value: str | None = None, prices: dict[str, float] | None = None) -> dict[str, Any]:
     """The published view of one attack tx: per token (most transfers first) the largest net gainer and loser, with
     the roles the receipt names (发起地址 = tx sender, 被调用合约 = tx target)."""
-    moves = transfers(receipt)
+    rows, n_moves, n_tokens = _per_token(receipt)
     sender, target = (receipt.get("from") or "").lower(), (receipt.get("to") or "").lower()
     role = {sender: "发起地址", target: "被调用合约"}
-    count: dict[str, int] = {}
-    for m in moves:
-        count[m["token"]] = count.get(m["token"], 0) + 1
     tokens = []
-    def rank(kv: tuple[str, dict[str, int]]) -> tuple[int, int, str]:
-        sym = ((meta.get(f"{ch}|{kv[0]}") or {}).get("symbol") or "").upper()
-        return (-count[kv[0]], 0 if sym in MAJOR else 1, kv[0])
-    for tok, per in sorted(net(moves).items(), key=rank):
+    def rank(r: tuple[str, int, Any, Any]) -> tuple[int, int, str]:
+        sym = ((meta.get(f"{ch}|{r[0]}") or {}).get("symbol") or "").upper()
+        return (-r[1], 0 if sym in MAJOR else 1, r[0])
+    for tok, n, gain, loss in sorted(rows, key=rank):
         md = meta.get(f"{ch}|{tok}") or {}
         dec = md.get("decimals")
-        gain = max(per.items(), key=lambda kv: (kv[1], kv[0]))
-        loss = min(per.items(), key=lambda kv: (kv[1], kv[0]))
         px = (prices or {}).get(tok)
-        g_amt, l_amt = _amount(gain[1], dec), _amount(-loss[1], dec)
-        tokens.append({"token": tok, "symbol": md.get("symbol"), "transfers": count[tok],
+        g_amt, l_amt = _amount(gain[1], dec) if gain else None, _amount(-loss[1], dec) if loss else None
+        tokens.append({"token": tok, "symbol": md.get("symbol"), "transfers": n,
                        "gainer": {"address": gain[0], "role": role.get(gain[0]), "amount": g_amt, "raw": str(gain[1]),
-                                  "usd": _usd(g_amt, px)} if gain[1] > 0 else None,
+                                  "usd": _usd(g_amt, px)} if gain else None,
                        "loser": {"address": loss[0], "role": role.get(loss[0]), "amount": l_amt, "raw": str(-loss[1]),
-                                 "usd": _usd(l_amt, px)} if loss[1] < 0 else None})
+                                 "usd": _usd(l_amt, px)} if loss else None})
     return {"tx": tx, "chain": ch, "block": int(receipt["blockNumber"], 16), "t": ts,
             "status": "success" if str(receipt.get("status", "")).lower() == "0x1" else "reverted",
-            "sender": sender, "target": target, "transfers": len(moves), "tokens": tokens[: Limits.ATTACKTX_MAX_TOKENS],
-            "tokens_total": len(tokens),
+            "sender": sender, "target": target, "transfers": n_moves, "tokens": tokens[: Limits.ATTACKTX_MAX_TOKENS],
+            "tokens_total": n_tokens,
             # the native coin the transaction itself sends (a plain "682 ETH drained" tx has no ERC-20 log at all);
             # None = not read yet, 0 ⇒ omitted
             "native": {"symbol": NATIVE.get(ch, "native"), "amount": round(int(value) / 1e18, 6),
@@ -158,9 +194,10 @@ def step(case: dict[str, Any], ev: Any, meta: dict[str, dict[str, Any]], now: da
             continue
         ts = timeutil.iso(datetime.fromtimestamp(int(block["timestamp"], 16), tz=UTC))
         # only what the breakdown needs (a receipt can be hundreds of KB; the ledger entry stays small)
-        done[h] = {"chain": ch, "t": ts, "receipt": {k: receipt.get(k) for k in ("blockNumber", "status", "from", "to")}
-                   | {"logs": [{"address": lg["address"], "topics": lg["topics"], "data": lg["data"]} for lg in receipt.get("logs") or []
-                               if (lg.get("topics") or [None])[0] == TRANSFER]}}
+        kept = {k: receipt.get(k) for k in ("blockNumber", "status", "from", "to")} \
+            | {"logs": [{"address": lg["address"], "topics": lg["topics"], "data": lg["data"]} for lg in receipt.get("logs") or []
+                        if (lg.get("topics") or [None])[0] == TRANSFER]}
+        done[h] = {"chain": ch, "t": ts, "receipt": compact(kept) or kept}
     for h, d in done.items():
         if d.get("receipt") and "value" not in d:
             if used + 1 > budget:
@@ -171,7 +208,7 @@ def step(case: dict[str, Any], ev: Any, meta: dict[str, dict[str, Any]], now: da
             except (chain.RpcError, KeyError, TypeError, ValueError) as e:
                 case["errors"] = (case.get("errors", []) + [{"at": timeutil.iso(now), "tx": h, "error": f"value: {e}"[:160]}])[-10:]
     for h, d in done.items():
-        for tok in {m["token"] for m in transfers(d.get("receipt") or {})}:
+        for tok in tokens_of(d.get("receipt") or {}):
             k = f"{d['chain']}|{tok}"
             if k in meta:
                 continue
@@ -211,7 +248,7 @@ def price_step(case: dict[str, Any], now: datetime, price: Callable[[int, list[s
             continue
         if used >= budget:
             break
-        toks = sorted({m["token"] for m in transfers(d["receipt"])})
+        toks = sorted(tokens_of(d["receipt"]))
         ids = {f"{LLAMA_CHAIN.get(d['chain'], d['chain'])}:{t}": t for t in toks}
         if int(d["value"] or 0) > 0:
             ids[NATIVE_ID.get(d["chain"], "")] = "native"
@@ -278,6 +315,9 @@ def cycle(store: Any, now: datetime, call: Callable[[str, str, list[Any]], Any] 
     budget, price_budget, cases = Limits.ATTACKTX_CALLS_PER_CYCLE, Limits.ATTACKTX_PRICE_CALLS_PER_CYCLE, {}
     for ev in evs:
         case = cases[ev.event_id] = store.get_source_state(case_key(ev.event_id))
+        for d in (case.get("txs") or {}).values():     # a receipt stored before the bound: compacted, no RPC call
+            if d.get("receipt") and (small := compact(d["receipt"])) is not None:
+                d["receipt"], case["dirty"] = small, True
         if budget <= 0 and price_budget <= 0:
             continue
         try:

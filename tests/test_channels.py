@@ -15,10 +15,13 @@ from radar.limits import Limits
 class FakeCn:
     """Continuum control plane: integrations + environments by name; records creates/updates."""
 
-    def __init__(self, integrations: list[str], envs: dict[str, str] | None = None, fail: set[str] | None = None) -> None:
+    def __init__(self, integrations: list[str], envs: dict[str, str] | None = None, fail: set[str] | None = None,
+                 budgets: dict[str, int | None] | None = None) -> None:
         self.ints = [{"name": n, "integrationId": f"i-{n}"} for n in integrations]
-        self.envs = {n: {"environmentId": f"e-{n}", "freq": f} for n, f in (envs or {}).items()}
-        self.fail, self.created, self.updated = fail or set(), [], []
+        # an environment's issue budget defaults to the radar's own (in policy); None = absent (no cap)
+        self.envs = {n: {"environmentId": f"e-{n}", "freq": f, "budget": (budgets or {}).get(n, Limits.CONTINUUM_ISSUE_BUDGET)}
+                     for n, f in (envs or {}).items()}
+        self.fail, self.created, self.updated, self.update_cfgs = fail or set(), [], [], {}
 
     def list_integrations(self) -> dict[str, Any]:
         return {"items": self.ints}
@@ -28,19 +31,24 @@ class FakeCn:
 
     def get_environment(self, environmentId: str) -> dict[str, Any]:
         e = next(e for e in self.envs.values() if e["environmentId"] == environmentId)
+        pol: dict[str, Any] = {"scanFrequency": e["freq"]}
+        if e["budget"] is not None:
+            pol["issueBudget"] = {"maxIssuesPerScan": e["budget"]}
         return {"configuration": {"codeConfiguration": {"sourceConfiguration": {"s3Sources": [{"codePrefix": "code/"}]},
-                                                        "environmentConfiguration": {"scanFrequency": e["freq"]}}}}
+                                                        "environmentConfiguration": pol}}}
 
     def create_environment(self, name: str, configuration: dict[str, Any]) -> dict[str, Any]:
         if name in self.fail:
             raise ClientError({"Error": {"Code": "InternalServerException", "Message": "boom"}}, "CreateEnvironment")
         self.created.append((name, configuration))
-        self.envs[name] = {"environmentId": f"e-{name}",
-                           "freq": configuration["codeConfiguration"]["environmentConfiguration"]["scanFrequency"]}
+        pol = configuration["codeConfiguration"]["environmentConfiguration"]
+        self.envs[name] = {"environmentId": f"e-{name}", "freq": pol["scanFrequency"],
+                           "budget": (pol.get("issueBudget") or {}).get("maxIssuesPerScan")}
         return {"environmentId": f"e-{name}"}
 
     def update_environment(self, environmentId: str, configuration: dict[str, Any]) -> None:
         self.updated.append(environmentId)
+        self.update_cfgs[environmentId] = configuration
 
 
 @pytest.fixture
@@ -82,6 +90,33 @@ def test_every_repository_environment_has_its_schedule_reconciled(monkeypatch, r
     monkeypatch.setattr(A, "_cn", lambda: cn)
     A.ensure_environment(["wp-storefront"])
     assert cn.updated == ["e-security-radar-gitlab"]
+
+
+def test_every_environment_gets_the_issue_budget(monkeypatch, repos):
+    """12-12: a validation scan paid for every issue the scanner opened on its own findings (0 issues $4.66 … 17 $80).
+    Environments without a budget (all three live ones) are reconciled; new ones are created with it."""
+    cn = FakeCn(["security-radar", "security-radar-github", "security-radar-gitlab"],
+                {"security-radar": "PT0H", "security-radar-gitlab": "PT0H"},
+                budgets={"security-radar": None, "security-radar-gitlab": 0})        # absent · 0 = no cap
+    monkeypatch.setattr(A, "_cn", lambda: cn)
+    A.ensure_environment(["wp-storefront"])
+    assert sorted(cn.updated) == ["e-security-radar", "e-security-radar-gitlab"]
+    pols = [c["codeConfiguration"]["environmentConfiguration"] for c in cn.update_cfgs.values()]
+    pols += [c["codeConfiguration"]["environmentConfiguration"] for _, c in cn.created]   # github: created
+    assert len(pols) == 3
+    for pol in pols:
+        assert pol["issueBudget"] == {"maxIssuesPerScan": Limits.CONTINUUM_ISSUE_BUDGET}
+        assert pol["scanFrequency"] == Limits.CONTINUUM_SCHEDULED_SCAN and pol["patchCreationPolicy"] == "ENABLED"
+        assert "focusMode" not in pol        # FOCUSED also filters the findings the radar submits (API doc) — never set
+    assert 1 <= Limits.CONTINUUM_ISSUE_BUDGET <= 3   # 0 would REMOVE the cap
+
+
+def test_an_environment_in_policy_is_not_rewritten(monkeypatch, repos):
+    cn = FakeCn(["security-radar", "security-radar-github", "security-radar-gitlab"],
+                {"security-radar": "PT0H", "security-radar-github": "PT0H", "security-radar-gitlab": "PT0H"})
+    monkeypatch.setattr(A, "_cn", lambda: cn)
+    A.ensure_environment(["wp-storefront"])
+    assert cn.updated == []
 
 
 def test_one_failing_repository_channel_does_not_take_the_others_down(monkeypatch, repos):

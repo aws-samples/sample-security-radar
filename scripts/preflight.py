@@ -45,6 +45,7 @@ CI_ONLY = {
     "pytest -q -n auto": "the full test run is the last preflight step (single process here)",
     "install": "runner setup",
     "$HOME/.local/bin": "runner setup",
+    "sample-bundle": "the public sample's own test suite: it gates publishing the sample, not a deployment of this one",
 }
 
 

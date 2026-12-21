@@ -6,7 +6,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
-export AWS_REGION=ap-northeast-1
 arn=$(out SecretArn)
 uv run -q python -I -c '
 import json, pathlib, re

@@ -110,11 +110,12 @@ FEEDS: tuple[tuple[str, str, str, str, str | None, str, str, int], ...] = (
     ('exploitdb', 'Exploit-DB', 'T3', 'exploitdb', 'vuln', 'feed', 'https://www.exploit-db.com/rss.xml', 15),
     ('fulldisclosure', 'Full Disclosure', 'T3', 'fulldisclosure', 'vuln', 'feed', 'https://seclists.org/rss/fulldisclosure.rss', 15),
     # --- web3
-    ('bitcoinmagazine', 'Bitcoin Magazine', 'T2', 'bitcoinmagazine', None, 'feed', 'https://bitcoinmagazine.com/.rss/full/', 15),
+    # 2026-12-21 (cloud probe): /.rss/full/ redirects to http:// and is refused; https://bitcoinmagazine.com/feed answers 200
+    ('bitcoinmagazine', 'Bitcoin Magazine', 'T2', 'bitcoinmagazine', None, 'feed', 'https://bitcoinmagazine.com/feed', 15),
     ('cryptonews', 'Cryptonews', 'T2', 'cryptonews', None, 'feed', 'https://cryptonews.com/news/feed/', 15),
     ('cryptoslate', 'CryptoSlate', 'T2', 'cryptoslate', None, 'feed', 'https://cryptoslate.com/feed/', 15),
     ('dlnews', 'DL News', 'T2', 'dlnews', None, 'feed', 'https://www.dlnews.com/arc/outboundfeeds/rss/', 15),
-    ('openzeppelin', 'OpenZeppelin Blog', 'T2', 'openzeppelin', None, 'feed', 'https://blog.openzeppelin.com/rss.xml', 15),
+    ('openzeppelin', 'OpenZeppelin Blog', 'T2', 'openzeppelin', None, 'feed', 'https://www.openzeppelin.com/news/rss.xml', 15),  # 12-22: the blog feed redirects to the news page
     ('protos', 'Protos', 'T2', 'protos', None, 'feed', 'https://protos.com/feed/', 15),
     ('techflowpost', '深潮 TechFlow', 'T2', 'techflowpost', None, 'feed', 'https://www.techflowpost.com/rss.aspx', 15),
     ('utoday', 'U.Today', 'T2', 'utoday', None, 'feed', 'https://u.today/rss', 15),

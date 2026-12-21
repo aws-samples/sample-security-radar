@@ -56,6 +56,10 @@ def _public_analysis(ev: Event) -> dict[str, Any] | None:
     return a
 
 
+# a published timeline entry (schemas/site-data.schema.json TimelineEntry, additionalProperties false)
+TIMELINE_KEYS = ("at", "kind", "from", "to", "item_id")
+
+
 def _summary(ev: Event, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     fix = (extra or {}).get("title_override")    # radar.retitle: an operator's sourced root-cause correction
     return {**(extra or {}),
@@ -219,7 +223,8 @@ def event_doc(ev: Event, store: Store, now: datetime, epss: dict[str, dict[str, 
         # evidence_at: where an item sits on a timeline (a date-only entry never before the first report) — the UI
         # draws with it and never re-decides that ambiguity
         "items": [_item_ref(it, g, evidence_at(it, first_report(items))) for it, g in zip(items, groups)],
-        "timeline": ev.timeline, "amount_history": ev.amount_history,
+        # the page's fields only: the stored entries may carry station marks (pipeline._timeline_diff: `path`, `by`)
+        "timeline": [{k: t.get(k) for k in TIMELINE_KEYS} for t in ev.timeline], "amount_history": ev.amount_history,
         "cve_details": _cve_details(ev.cves, items, epss or {}, meta),
         # AWS's own fix status (radar.awsfix; Neo 2026-11-18: highlight it when AWS has fixed it) — vulnerability events
         "aws_fix": (fix := awsfix.for_event(ev.cves, aws_led if aws_led is not None else awsfix.load(store))
@@ -385,9 +390,10 @@ def _status(st: dict[str, Any], enabled: bool) -> str:
 
 
 def stalled_sources(states: dict[str, dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
-    """Enabled sources that are not being collected (overdue) or stopped producing (silent). `_status` cannot see
-    either: both look ok. Silent needs SOURCE_SILENT_BASELINE_DAYS of per-day counts before the quiet days, so nothing
-    is reported for a source until it has that history."""
+    """Enabled sources that are not being collected (overdue), have failed for SOURCE_DEAD_DAYS (dead) or stopped
+    producing (silent). `_status` cannot see the first and last (both look ok) nor tell the second from a flap. Silent
+    needs SOURCE_SILENT_BASELINE_DAYS of per-day counts before the quiet days, so nothing is reported for a source until
+    it has that history."""
     import statistics
     out = []
     for s in SOURCES:
@@ -406,16 +412,61 @@ def stalled_sources(states: dict[str, dict[str, Any]], now: datetime) -> list[di
         if idle > limit:
             out.append({"source_id": s.source_id, "name": s.name, "kind": "overdue", "minutes": idle, "limit_min": limit})
             continue
+        # failing for weeks is not a flap: live 12-21, six feeds had failed every run for 17–37 days and #/ops showed
+        # them exactly like the 26 that failed a few runs that week. Measured from the last success (the state keeps
+        # no first-failure stamp); a source that never succeeded stays a plain "failing" source.
+        ok_at = timeutil.parse(st.get("last_success"))
+        if int(st.get("consecutive_failures") or 0) >= Limits.SOURCE_FAILING_AFTER and ok_at is not None \
+                and now - ok_at >= timedelta(days=Limits.SOURCE_DEAD_DAYS):
+            out.append({"source_id": s.source_id, "name": s.name, "kind": "dead", "since": st["last_success"],
+                        "days": (now - ok_at).days, "error": (st.get("last_error") or "")[:120]})
+            continue
         days = st.get("days") or {}
         day = lambda d: (now - timedelta(days=d)).strftime("%Y-%m-%d")
         quiet = range(Limits.SOURCE_SILENT_DAYS)
-        base = [days[day(d)] for d in range(Limits.SOURCE_SILENT_DAYS, Limits.SOURCE_SILENT_DAYS + Limits.SOURCE_SILENT_BASELINE_DAYS)
-                if day(d) in days]
+        # quiet = the calendar days back to the SOURCE_SILENT_DAYS-th of the source's own publishing days, today first
+        # (live 12-21: MSRC, USN, CERT-FR … read as silent every Saturday to Monday morning — a weekend is not three
+        # quiet days of a weekday publisher). Every day of that span must be empty: an off-day post still counts.
+        usual = _publishing_weekdays(days, now)
+        pub = [d for d in range(Limits.SOURCE_DAYS_KEPT - Limits.SOURCE_SILENT_BASELINE_DAYS)
+               if (now - timedelta(days=d)).weekday() in usual]
+        if len(pub) < len(quiet):
+            continue                                       # no weekday it reliably publishes on: no rhythm to miss
+        span = pub[len(quiet) - 1] + 1
+        base = [days[day(d)] for d in range(span, span + Limits.SOURCE_SILENT_BASELINE_DAYS) if day(d) in days]
         if len(base) == Limits.SOURCE_SILENT_BASELINE_DAYS and statistics.median(base) >= 1 \
-                and not any(days.get(day(d)) for d in quiet):
+                and not any(days.get(day(d)) for d in range(span)):
             out.append({"source_id": s.source_id, "name": s.name, "kind": "silent", "days": Limits.SOURCE_SILENT_DAYS,
-                        "usual_per_day": round(statistics.median(base))})
+                        "span_days": span, "usual_per_day": round(statistics.median(base))})
     return out
+
+
+def _publishing_weekdays(days: dict[str, int], now: datetime) -> set[int]:
+    """Weekdays (0 = Monday) the source publishes on, from its stored per-day counts before today (today is partial).
+    A weekday with fewer than SOURCE_RHYTHM_MIN_SAMPLES stored dates counts as one — too little history to say it is
+    not, so a young source is judged day by day as before."""
+    today = now.strftime("%Y-%m-%d")
+    seen: dict[int, list[int]] = {w: [] for w in range(7)}
+    for d, n in days.items():
+        if d < today:
+            seen[datetime.strptime(d, "%Y-%m-%d").weekday()].append(n)
+    return {w for w, ns in seen.items() if len(ns) < Limits.SOURCE_RHYTHM_MIN_SAMPLES
+            or sum(1 for n in ns if n) >= Limits.SOURCE_RHYTHM_SHARE * len(ns)}
+
+
+DEAD_KEY = "__dead_sources__"   # source_id → the last_success of the failure streak already announced
+
+
+def announce_dead(store: Store, now: datetime) -> list[dict[str, Any]]:
+    """The dead sources (stalled_sources kind "dead") not announced yet in this failure streak: the publish station logs
+    each once (degraded: source_dead) — #/ops lists them every cycle, the owner hears of one once. A source that
+    recovers leaves the ledger, so dying again later is announced again."""
+    rows = [r for r in stalled_sources(store.get_source_states([s.source_id for s in SOURCES]), now) if r["kind"] == "dead"]
+    seen = store.get_source_state(DEAD_KEY).get("sources") or {}
+    cur = {r["source_id"]: r["since"] for r in rows}
+    if cur != seen:
+        store.put_source_state(DEAD_KEY, {"sources": cur, "at": timeutil.iso(now)})
+    return [r for r in rows if seen.get(r["source_id"]) != r["since"]]
 
 
 def sources_doc(store: Store, now: datetime) -> dict[str, Any]:
@@ -582,8 +633,9 @@ def build(store: Store, now: datetime, changed: set[str] | None = None,
           enrich: Callable[[list[str]], Any] | None = None,
           aws_fix: Callable[[list[str]], set[str]] | None = None,
           time_left: Callable[[], float] | None = None, deferred: list[str] | None = None,
-          timings: dict[str, float] | None = None) -> dict[str, dict[str, Any]]:
+          timings: dict[str, float] | None = None, queued: set[str] | None = None) -> dict[str, dict[str, Any]]:
     """changed=None ⇒ every listed event gets a detail doc (first publish / full rebuild).
+    queued: ids whose pages were asked for (the publish ledger) — written even outside the listing, on a full rebuild too.
     enrich(cves) ⇒ EPSS for every published CVE, or (EPSS, touched): pages carrying a touched CVE (record or EPSS changed
     this run, radar.enrich) are rebuilt even when their event did not change.
     Live 2026-11-02: the caller used to collect those CVEs from `changed`, so a full rebuild (changed=None) asked for
@@ -620,7 +672,19 @@ def build(store: Store, now: datetime, changed: set[str] | None = None,
     # linked to it). The wall links every event it shows, so each of them gets a current page.
     listed = {e.event_id for e in evs}
     pages = evs + [e for e in window if e.domain == "vuln" and _p0_at(e) and e.event_id not in listed]
-    detail = [ev for ev in pages if changed is None or ev.event_id in changed or set(ev.cves) & touched]
+    # … and every changed event the listing left out: its old page is still reachable from sent messages and decks.
+    # Live 2026-12-03: after the split repairs, Gonka AI's page (outside the 500 listed) still showed Abraxas's six
+    # reports and the 40 of before; 8 of 44 repaired events kept a pre-repair page (repairs queue their ids, PENDING_KEY).
+    # A full rebuild (changed=None) clears the ledger, so its queued ids are written here too: live 2026-12-03 16:58, the
+    # hourly full rebuild took the 232 ids the split repairs had queued and wrote only the listed ones (13 kept old pages).
+    paged = {e.event_id for e in pages}
+    wanted = (changed or set()) | (queued or set())
+    pages += [e for e in window if e.event_id in wanted and e.event_id not in paged]
+    # … and a queued event outside the window, read by id (bounded by the ledger): 12-03, two 2021 KEV events the split
+    # repair changed (WordPress, SonicWall) are last updated in 2021 and kept their pre-split pages
+    inside = {e.event_id for e in window}
+    pages += [e for e in (store.get_event(i) for i in sorted((queued or set()) - inside)) if e is not None]
+    detail = [ev for ev in pages if changed is None or ev.event_id in wanted or set(ev.cves) & touched]
     srcs = sources_doc(store, now)
     # status.json: the site-wide freshness beacon (R3.3) — a few bytes every page polls instead of the 400 KB listing
     docs: dict[str, dict[str, Any]] = {"status.json": {"kind": "status", "generated_at": timeutil.iso(now)},

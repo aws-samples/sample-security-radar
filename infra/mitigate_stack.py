@@ -8,6 +8,7 @@ this definition must not carry rules, or a stack update would wipe what the stat
 
 from pathlib import Path
 
+import provider_logs
 from aws_cdk import CfnOutput, RemovalPolicy, Stack, Tags
 from aws_cdk import aws_cloudfront as cf
 from aws_cdk import aws_cloudfront_origins as origins
@@ -49,3 +50,4 @@ class MitigateDemoStack(Stack):
         CfnOutput(self, "DemoUrl", value=f"https://{dist.distribution_domain_name}")
         CfnOutput(self, "DemoWebAclName", value=name)
         CfnOutput(self, "DemoWebAclArn", value=acl.attr_arn)
+        provider_logs.keep(self)   # the auto-delete-objects handler gets a retention

@@ -18,6 +18,8 @@ from pathlib import Path
 import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from radar import region
 
 
 def dangling(table) -> list[tuple[str, str]]:
@@ -39,7 +41,7 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
-    table = boto3.Session(region_name="ap-northeast-1").resource("dynamodb").Table(out["TableName"])
+    table = boto3.Session(region_name=region.name()).resource("dynamodb").Table(out["TableName"])
     gone = dangling(table)
     for eid, n in Counter(sk[6:] for _, sk in gone).most_common():
         print(f"  {eid}: {n} row(s)")

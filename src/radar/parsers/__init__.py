@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
@@ -47,6 +47,10 @@ def feed(body: str, source_id: str, naive_tz: timezone | None = None) -> list[Ra
             # Google News appends 「 - Outlet」: the outlet is the reporter, not part of the story (it glued unrelated
             # stories through tok:rfi / 币界网, live 2026-11-10)
             title = title[: -len(outlet) - 3].rstrip()
+        if title == "jcr:content":
+            # an AEM node name, not a title: aws_bulletins 2026-143 … -149 (12-08 audit) — one P2 event read 「jcr:content」.
+            # The link's slug names the bulletin (…/rss/2026-144-aws/ → 「2026-144-aws」)
+            title = (e.get("link") or "").rstrip("/").rsplit("/", 1)[-1] or title
         out.append(RawItem(source_id=source_id, url=e.get("link", ""), title=title,
                            text=text, published_at=published, guid=e.get("id") or e.get("link"),
                            author=e.get("author"), links=links))
@@ -162,6 +166,22 @@ def defihacklabs(body: str, source_id: str) -> list[RawItem]:
     return out
 
 
+_POST_BODY = re.compile(r"<!--X-Body-of-Message-->(.*?)<!--X-Body-of-Message-End-->", re.DOTALL)
+
+
+def list_post(page: str, max_chars: int) -> str:
+    """A mailing-list archive's post page (MHonArc markup, seclists.org) → the message body as plain text, at most
+    `max_chars`. The page around it (navigation, the thread index, headers with addresses) is not kept. A page without
+    the body markers is not a post (an error page, a format change): ValueError — the collector keeps the snippet."""
+    m = _POST_BODY.search(page)
+    if not m:
+        raise ValueError("list post: no message body markers")
+    text = _text(m.group(1))[0]
+    if not text:
+        raise ValueError("list post: empty message body")
+    return text[:max_chars]
+
+
 def defihacklabs_poc(sol: str) -> dict[str, object]:
     """Parse the `// @KeyInfo` header of a DeFiHackLabs PoC file."""
     head = "\n".join(line for line in sol.splitlines()[:40] if line.startswith("//"))
@@ -270,13 +290,36 @@ def telegram(body: str, source_id: str) -> list[RawItem]:
     return out
 
 
-def cvelist_delta(body: str, source_id: str) -> list[RawItem]:
+def _deltas(body: str) -> Iterator[dict[str, Any]]:
+    """delta.json (one object) or deltaLog.json (a list), one delta at a time: the log is 30 days (> 20 MB in 11-12), and
+    parsing it whole would hold every delta at once in a 512 MB Lambda."""
+    dec, i, n = json.JSONDecoder(), 0, len(body)
+    while i < n and body[i].isspace():
+        i += 1
+    if i >= n or body[i] != "[":
+        yield json.loads(body)
+        return
+    i += 1
+    while True:
+        while i < n and (body[i].isspace() or body[i] == ","):
+            i += 1
+        if i >= n:
+            raise ValueError("deltaLog.json ends inside its list")
+        if body[i] == "]":
+            return
+        obj, i = dec.raw_decode(body, i)
+        yield obj
+
+
+def cvelist_delta(body: str, source_id: str, since: str | None = None) -> list[RawItem]:
     """CVE Program's cvelistV5 delta.json (or deltaLog.json, a list of deltas): every *new* CVE record of the window.
     Title / text / CVSS / vendor come from the record itself (collect fetches extra.record_url, cve_record below).
-    An empty window is normal — it parses to [] without being an error (collect.EMPTY_OK)."""
-    data = json.loads(body)
+    An empty window is normal — it parses to [] without being an error (collect.EMPTY_OK). `since`: only deltas fetched
+    after it (the backfill of a missed window) — the others are read and dropped."""
     out = []
-    for delta in data if isinstance(data, list) else [data]:
+    for delta in _deltas(body):
+        if since and (delta.get("fetchTime") or "") <= since:
+            continue
         for n in delta.get("new") or []:
             cve = n.get("cveId")
             if not cve or not n.get("githubLink"):

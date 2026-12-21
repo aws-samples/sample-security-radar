@@ -16,14 +16,14 @@ from boto3.dynamodb.conditions import Attr
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import respond
+from radar import region, respond
 from radar.targets import NAMES
 
 
 def main() -> None:
     stage = os.environ.get("STAGE", "")
     outputs = json.loads((ROOT / "build" / f"outputs{'-' + stage if stage else ''}.json").read_text())
-    table = boto3.resource("dynamodb", region_name="ap-northeast-1").Table(
+    table = boto3.resource("dynamodb", region_name=region.name()).Table(
         outputs[f"SecurityRadar{stage.capitalize()}"]["TableName"])
     rows, kw = [], {"FilterExpression": Attr("sk").eq("RESPONSE")}
     while True:  # paginate: one scan page is ≤1 MB

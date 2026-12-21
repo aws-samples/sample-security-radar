@@ -19,6 +19,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from radar import region
+
 PAGES = ("/", "/index.html")
 _PHONE = re.compile(r"iPhone|Android.*Mobile|Mobile Safari|Windows Phone|Lark.*Mobile|Slack.*(iOS|Android)", re.IGNORECASE)
 _TABLET = re.compile(r"iPad|Android(?!.*Mobile)|Tablet", re.IGNORECASE)
@@ -54,7 +57,7 @@ def main() -> int:
     ap.add_argument("--days", type=int, default=7)
     args = ap.parse_args()
     bucket = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]["AccessLogBucketName"]
-    s3 = boto3.Session(region_name="ap-northeast-1").client("s3")
+    s3 = boto3.Session(region_name=region.name()).client("s3")
     since = datetime.now(UTC) - timedelta(days=args.days)
     total: Counter[str] = Counter()
     files = 0

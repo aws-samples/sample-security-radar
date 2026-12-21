@@ -17,7 +17,7 @@ from radar.limits import Limits
 from radar.registry import BY_ID
 
 ROOT = Path(__file__).resolve().parents[1]
-DOONSEC = BY_ID["doonsec"].url
+DOONSEC = BY_ID["anquanke"].url   # an enabled feed (doonsec itself, the probe's feed, was retired 2026-12-21)
 
 
 class _Resp:

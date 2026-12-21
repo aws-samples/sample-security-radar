@@ -6,6 +6,7 @@ Names are deterministic so the Tokyo stack can reference them without cross-regi
 
 from pathlib import Path
 
+import provider_logs
 from aws_cdk import CfnOutput, Duration, RemovalPolicy, Stack
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_s3 as s3
@@ -54,3 +55,4 @@ class ContinuumStack(Stack):
                                   destination_bucket=b, destination_key_prefix="code/", prune=True, memory_limit=512)
         CfnOutput(self, "ContinuumBucketName", value=b.bucket_name)
         CfnOutput(self, "IntegrationRoleArn", value=role.role_arn)
+        provider_logs.keep(self)   # BucketDeployment / auto-delete handlers get a retention

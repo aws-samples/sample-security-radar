@@ -1,5 +1,5 @@
 """AWS adapter for the respond station: executes radar.respond operations against AWS Security Agent
-(ap-northeast-1) and AWS Continuum (us-east-1; no endpoint in Tokyo). Every call's failure is returned as
+(the radar's home Region) and AWS Continuum (us-east-1 only). Every call's failure is returned as
 `{"error": ...}` and recorded by respond.apply — the station never raises on a downstream outage.
 
 Config comes from the stack (env): SA_AGENT_SPACE_ID, SA_PACK_ID, SA_SERVICE_ROLE_ARN, SA_CODE_BUCKET,
@@ -109,6 +109,21 @@ class TooManyTargets(ValueError):
         super().__init__(f"too_many_targets: {actual} > {limit} repositories per Continuum environment")
 
 
+def env_config() -> dict[str, Any]:
+    """The operating policy of every radar environment (S3 and repository channels): no scheduled scan, patches on, and
+    an issue budget for the scanner's own findings — the radar's submitted findings are never capped (API doc)."""
+    return {"scanFrequency": Limits.CONTINUUM_SCHEDULED_SCAN, "patchCreationPolicy": "ENABLED",
+            "issueBudget": {"maxIssuesPerScan": Limits.CONTINUUM_ISSUE_BUDGET}}
+
+
+def policy_drift(code: dict[str, Any]) -> bool:
+    """True when an environment's live policy is not env_config() (schedule or budget; an absent budget = no cap)."""
+    cur = code.get("environmentConfiguration") or {}
+    want = env_config()
+    return (cur.get("scanFrequency") != want["scanFrequency"]
+            or (cur.get("issueBudget") or {}).get("maxIssuesPerScan") != want["issueBudget"]["maxIssuesPerScan"])
+
+
 def ensure_environment(target_ids: list[str], github_retry: bool = True) -> dict[str, Any]:
     """Find-or-create the S3 integration and the environment (one S3 source = code/, every target zip under it)."""
     cn = _cn()
@@ -131,17 +146,15 @@ def ensure_environment(target_ids: list[str], github_retry: bool = True) -> dict
         env = envs[0]["environmentId"]
         code = cn.get_environment(environmentId=env)["configuration"]["codeConfiguration"]
         cur = code["sourceConfiguration"]
-        sched = (code.get("environmentConfiguration") or {}).get("scanFrequency")
-        # reconcile the schedule too: environments created with P7D kept a weekly paid scan (cost, 2026-10-28)
+        # reconcile the policy too: environments created with P7D kept a weekly paid scan (cost, 2026-10-28); without a
+        # budget every validation scan paid for all the issues the scanner opened on its own findings (cost, 2026-12-12)
         if sorted(s["codePrefix"] for s in cur.get("s3Sources", [])) != sorted(s["codePrefix"] for s in sources) \
-                or sched != Limits.CONTINUUM_SCHEDULED_SCAN:
+                or policy_drift(code):
             cn.update_environment(environmentId=env, configuration={"codeConfiguration": {
-                "sourceConfiguration": {"s3Sources": sources},
-                "environmentConfiguration": {"scanFrequency": Limits.CONTINUUM_SCHEDULED_SCAN, "patchCreationPolicy": "ENABLED"}}})
+                "sourceConfiguration": {"s3Sources": sources}, "environmentConfiguration": env_config()}})
     else:
         env = cn.create_environment(name=ENV_NAME, configuration={"codeConfiguration": {
-            "sourceConfiguration": {"s3Sources": sources},
-            "environmentConfiguration": {"scanFrequency": Limits.CONTINUUM_SCHEDULED_SCAN, "patchCreationPolicy": "ENABLED"}}})["environmentId"]
+            "sourceConfiguration": {"s3Sources": sources}, "environmentConfiguration": env_config()}})["environmentId"]
     out = {"integration_id": integ, "environment_id": env}
     if not github_retry:  # backing off after a failure (the caller keeps the clock in the ledger)
         return out
@@ -175,14 +188,11 @@ def _ensure_repo_environment(cn: Any, ch: str) -> dict[str, Any]:
     if not repo or not integ:
         return {}
     src = [{"integrationId": integ[0]["integrationId"], "repository": repo, "defaultBranch": "main"}]
-    cfg = {"codeConfiguration": {"sourceConfiguration": {"repositorySources": src},
-                                 "environmentConfiguration": {"scanFrequency": Limits.CONTINUUM_SCHEDULED_SCAN,
-                                                              "patchCreationPolicy": "ENABLED"}}}
+    cfg = {"codeConfiguration": {"sourceConfiguration": {"repositorySources": src}, "environmentConfiguration": env_config()}}
     envs = [e for e in cn.list_environments().get("items", []) if e.get("name") == name]
     env = envs[0]["environmentId"] if envs else cn.create_environment(name=name, configuration=cfg)["environmentId"]
-    if envs and (cn.get_environment(environmentId=env)["configuration"]["codeConfiguration"].get("environmentConfiguration")
-                 or {}).get("scanFrequency") != Limits.CONTINUUM_SCHEDULED_SCAN:
-        cn.update_environment(environmentId=env, configuration=cfg)    # environments created with P7D kept a weekly paid scan
+    if envs and policy_drift(cn.get_environment(environmentId=env)["configuration"]["codeConfiguration"]):
+        cn.update_environment(environmentId=env, configuration=cfg)    # same policy reconcile as the S3 environment
     return {f"{ch}_integration_id": integ[0]["integrationId"], f"{ch}_environment_id": env, f"{ch}_repo": repo}
 
 
@@ -220,6 +230,12 @@ def requirement_names() -> list[str]:
         token = page.get("nextToken")
         if not token:
             return names
+
+
+def requirement_pack(status: dict[str, Any] | None) -> respond.Pack:
+    """The pack this cycle (one ListSecurityRequirements walk) with last cycle's queue (ledger requirement_pack), for
+    respond.Budget.pack: decide hands out free slots oldest waiter first and sends no create into a full pack."""
+    return respond.Pack.of(requirement_names(), status)
 
 
 def delete_requirements(names: list[str]) -> list[str]:

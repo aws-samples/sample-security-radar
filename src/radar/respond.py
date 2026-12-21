@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from radar import decisions, patterns, products
+from radar.limits import Limits
 from radar.model import EXPLOITATION_ORDER, LEVEL_ORDER, SEVERITY_ORDER
 
 SA, CN = "security_agent", "continuum"
@@ -157,6 +158,9 @@ class Budget:
     # the radar starts a Security Agent review per event (gate R_CONTINUUM_FIXES). The station sets it from
     # event_reviews_on() — off in production; True here keeps the review machinery's own tests on their path
     event_reviews: bool = True
+    # the requirement pack as listed once this cycle (Pack.of); None = not listed ⇒ each refused event backs off on
+    # its own (requirement_wait.retry_at) and the slot goes to whichever waiter the station evaluates first
+    pack: Pack | None = None
 
     def channel(self, target_id: str) -> str | None:
         """The ONE Continuum environment that validates this target (s3 | github | gitlab), None = not sent.
@@ -165,6 +169,97 @@ class Budget:
             if target_id in getattr(self, f"{ch}_targets"):
                 return ch
         return "s3" if self.s3_targets is None or target_id in self.s3_targets else None
+
+
+# ---------------------------------------------------------------- requirement pack at its cap
+# Live 2026-12-21: the pack held its 30 rules; three events were refused on every 5-minute cycle for up to 17 days
+# (7,303 warnings in 14 days, ~5 failing calls a cycle) while 16 of the 30 rules had not been re-asserted for ≥ 2 days.
+# A refusal is now a state (st["requirement_wait"]): the event retries once a day after the prune that frees slots
+# (prune_plan), or — when the station lists the pack (Budget.pack) — as soon as a slot is free and it is its turn.
+_PACK_LIMIT = re.compile(r"limit of (\d+) per pack")
+
+
+def pack_full(err: str | None) -> int | None:
+    """The pack's limit when a sync_requirement error is Security Agent refusing a new rule for a full pack (live text:
+    "ServiceQuotaExceededException: … Adding 1 requirements would exceed the limit of 30 per pack"), else None.
+    A quota refusal without the number still counts (the create is the only quota the sync can hit)."""
+    if "ServiceQuotaExceeded" not in (err or ""):
+        return None
+    m = _PACK_LIMIT.search(err or "")
+    return int(m.group(1)) if m else Limits.SA_PACK_MAX_REQUIREMENTS
+
+
+def next_requirement_retry(now: str) -> str:
+    """The next REQUIREMENT_RETRY_HOUR_UTC:00Z after `now`: one retry a day, after the day's prune (it runs at the end of
+    the first cycle after 00:00Z). A refusal before that hour retries the same day."""
+    from datetime import datetime, timedelta
+    try:
+        t = datetime.fromisoformat(now)
+    except ValueError:   # not an ISO time (only hand-written test states): retry next cycle, the pre-12-21 behaviour
+        return now
+    at = t.replace(hour=Limits.REQUIREMENT_RETRY_HOUR_UTC, minute=0, second=0, microsecond=0)
+    return (at if at > t else at + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass
+class Pack:
+    """The requirement pack as one ListSecurityRequirements showed it this cycle + the waiting queue (oldest first) from
+    the last status row. Slots are handed out in decide, oldest waiter first; `granted` = events given one this cycle."""
+    names: set[str]
+    capacity: int
+    waiting: dict[str, dict[str, Any]]             # event_id → {"event_id", "since", "name", "seen_at"}
+    granted: set[str] = field(default_factory=set)
+
+    @classmethod
+    def of(cls, names: list[str], status: dict[str, Any] | None, capacity: int | None = None) -> Pack:
+        rows = (status or {}).get("waiting") or []
+        return cls(set(names), capacity or Limits.SA_PACK_MAX_REQUIREMENTS, {w["event_id"]: dict(w) for w in rows})
+
+    def free(self) -> int:
+        return self.capacity - len(self.names) - len(self.granted)
+
+    def claim(self, event_id: str) -> bool:
+        """A slot for this event's new rule: only while one is free after every older waiter not yet served this cycle
+        (they keep theirs). An event not in the queue queues behind all of it."""
+        order = sorted(self.waiting.values(), key=lambda w: (w.get("since") or "", w["event_id"]))
+        ids = [w["event_id"] for w in order]
+        ahead = ids[: ids.index(event_id)] if event_id in self.waiting else ids
+        if self.free() - len([e for e in ahead if e not in self.granted]) <= 0:
+            return False
+        self.granted.add(event_id)
+        return True
+
+    def status(self, states: list[tuple[str, dict[str, Any]]], now: str) -> dict[str, Any]:
+        """The status row (ledger requirement_pack): full or not, and which events wait, oldest first. Events evaluated
+        this cycle are re-read from their state; a waiter not evaluated for REQUIREMENT_WAIT_FORGET_H left the window."""
+        from datetime import datetime, timedelta
+        t = datetime.fromisoformat(now)
+        forget = (t - timedelta(hours=Limits.REQUIREMENT_WAIT_FORGET_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        waiting = {e: w for e, w in self.waiting.items() if (w.get("seen_at") or "") >= forget}
+        for eid, st in states:
+            w = (st or {}).get("requirement_wait")
+            if w:
+                waiting[eid] = {"event_id": eid, "since": w["since"], "name": w.get("name"), "seen_at": now}
+            else:
+                waiting.pop(eid, None)
+        rows = sorted(waiting.values(), key=lambda w: (w.get("since") or "", w["event_id"]))
+        used = len(self.names) + len(self.granted)
+        full = used >= self.capacity
+        line = (f"requirement pack {'已满' if full else '未满'}（{used}/{self.capacity}）" +
+                (f"：{len(rows)} 个事件等空位，最早 {rows[0]['event_id']}（自 {rows[0]['since'][:10]}）" if rows else ""))
+        return {"status": "full" if full else "ok", "used": used, "capacity": self.capacity, "waiting": rows,
+                "line": line, "at": now}
+
+
+def _requirement_held(wait: dict[str, Any] | None, name: str, budget: Budget, event_id: str, now: str) -> bool:
+    """True = this cycle sends no sync_requirement. A refused event waits until its retry_at whatever a listing says
+    (a listing that shows room the service then refuses must not bring back the every-cycle retry); after that, with the
+    pack listed, a new rule goes out only if decide can claim a slot (oldest waiter first) — an update never waits."""
+    if wait and now < (wait.get("retry_at") or ""):
+        return True
+    if budget.pack is not None:
+        return name not in budget.pack.names and not budget.pack.claim(event_id)
+    return False
 
 
 @dataclass
@@ -474,6 +569,7 @@ def decide(ev: dict[str, Any], items: list[dict[str, Any]], analysis: dict[str, 
     if elig["eligible"]:
         st["last_eligibility"] = elig  # what the results below were produced under (kept when the event cools down)
     if not elig["eligible"]:
+        st.pop("requirement_wait", None)   # no longer wants a rule: it leaves the pack queue (Pack.status)
         held = decisions.failing_at("sa_requirement", elig["code"])   # the E_* gate decides every respond action alike
         st["decisions"] = decisions.record(
             [decisions.decide(a.key, held, ctx) for a in decisions.ACTIONS if a.decided_by == "respond"], prev_rows, now)
@@ -488,9 +584,16 @@ def decide(ev: dict[str, Any], items: list[dict[str, Any]], analysis: dict[str, 
 
     req = requirement(ev, elig)
     synced = st.get("requirement") or {}
+    held_row = (prev_rows or {}).get(decisions.key({"action": "sa_requirement", "scope": None}))
     # re-assert daily: the pack is a CloudFormation resource and a stack update must not silently drop rules
     if fires("sa_requirement", {"requirement_stale": synced.get("hash") != _h(req) or synced.get("synced_day") != budget.today}):
-        ops.append(Op("sync_requirement", payload={"requirement": req, "hash": _h(req)}))
+        if _requirement_held(st.get("requirement_wait"), req["name"], budget, ev["event_id"], now) \
+                and held_row and held_row.get("outcome") == "fire":
+            # refused for a full pack and not its turn yet: the last attempt's row (fire · error · when) stays as it
+            # is — no call, no rewrite of the response every cycle; st["requirement_wait"] says since when, next try
+            rows[-1] = held_row
+        else:
+            ops.append(Op("sync_requirement", payload={"requirement": req, "hash": _h(req)}))
     doc = context_doc(ev, analysis, items)
     if fires("cn_context", {"context_changed": (st.get("context") or {}).get("hash") != _h(doc)}):
         ops.append(Op("write_context", payload={"key": f"context/radar-{ev['event_id']}.md", "body": doc, "hash": _h(doc)}))
@@ -558,16 +661,30 @@ def decide(ev: dict[str, Any], items: list[dict[str, Any]], analysis: dict[str, 
     return st, ops + _polls(st)
 
 
-def prune_plan(pack_names: list[str], seen: dict[str, str], today: str, ttl_days: int) -> tuple[list[str], dict[str, str]]:
+def prune_plan(pack_names: list[str], seen: dict[str, str], today: str, ttl_days: int, capacity: int | None = None,
+               want_free: int | None = None) -> tuple[list[str], dict[str, str]]:
     """R6: which radar-* rules leave the Security Agent pack. `seen` = name → last day it was re-asserted (every
     eligible event re-asserts its rule daily) or first observed in the pack. Older than ttl_days ⇒ delete: the rule of an
     event that was merged away (its name changed with the CVE set — live 10-28: the wrong PHP2Shell + Node2Shell merge
     left `radar-cve-…-111497-…`) or that stopped being eligible. A name first seen today gets the full grace period, so a
-    rule is never deleted by the deploy that introduces this. Non-radar rules are never touched."""
+    rule is never deleted by the deploy that introduces this. Non-radar rules are never touched.
+    Pressure (live 12-21): the TTL counts from the last re-assert, and an event re-asserts every day of its 7-day respond
+    window ⇒ a rule held its slot ~21 days after its event's last update and the 30-rule pack stayed full (16 of 30 idle
+    ≥ 2 days, 3 events refused). So when fewer than `want_free` slots (default SA_PACK_FREE_SLOTS; the station passes
+    the queue length when larger) of `capacity` are free, idle rules — not re-asserted for REQUIREMENT_IDLE_DAYS, i.e. their
+    event is no longer evaluated — leave too, oldest first, until that many are free. A rule re-asserted within the idle
+    days is never released for another event's."""
     from datetime import date
+    cap = Limits.SA_PACK_MAX_REQUIREMENTS if capacity is None else capacity
+    need = Limits.SA_PACK_FREE_SLOTS if want_free is None else want_free
     mine = [n for n in pack_names if n.startswith(REQ_PREFIX)]
     out = {n: seen.get(n, today) for n in mine}
     gone = [n for n in mine if (date.fromisoformat(today) - date.fromisoformat(out[n])).days > ttl_days]
+    age = {n: (date.fromisoformat(today) - date.fromisoformat(out[n])).days for n in mine}
+    idle = sorted((n for n in mine if n not in gone and age[n] >= Limits.REQUIREMENT_IDLE_DAYS),
+                  key=lambda n: (out[n], n))
+    free = cap - len(pack_names) + len(gone)
+    gone += idle[: max(0, need - free)]
     return sorted(gone), {n: d for n, d in out.items() if n not in gone}
 
 
@@ -775,6 +892,19 @@ def apply(st: dict[str, Any], op: Op, result: dict[str, Any], now: str) -> dict[
     st = migrate_state(st) or st
     acts = st.setdefault("actions", {})
     err = result.get("error")
+    if op.kind == "sync_requirement":
+        if not err:
+            st.pop("requirement_wait", None)    # written: it no longer waits for a slot
+        elif (cap := pack_full(err)) is not None:
+            # a full pack is a state, not a failure to repeat every cycle: decide holds the event until retry_at (or
+            # until the listed pack has a slot for it, oldest waiter first); the row and the action say so
+            w = st.get("requirement_wait") or {}
+            st["requirement_wait"] = {"name": op.payload["requirement"]["name"], "since": w.get("since") or now,
+                                      "attempts": int(w.get("attempts") or 0) + 1, "limit": cap,
+                                      "retry_at": next_requirement_retry(now)}
+            rw = st["requirement_wait"]
+            err = (f"pack_full: requirement pack 已满（上限 {cap} 条），排队等空位（自 {rw['since'][:16]}，"
+                   f"第 {rw['attempts']} 次被拒），{rw['retry_at'][:16]} 前不再重试 · {err}")
     # the fire row that issued this op carries its result: a failed call (Continuum down, a submit / scan / review
     # error) must not read 已触发 like a success (degradation-and-guards §1)
     cv0 = _channel_op(op.kind)

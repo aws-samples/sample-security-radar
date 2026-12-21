@@ -27,6 +27,8 @@ if [ -f "$gate" ]; then check contract_gate uv run python "$gate"; else echo "pr
 check shellcheck sh -c 'shellcheck -S warning scripts/*.sh'
 # same command as the CI job (tests/test_preflight_ci_parity.py compares them verbatim)
 check pip_audit sh -c 'uv export --frozen --no-hashes --no-emit-project -q > /tmp/req.txt && uvx pip-audit -r /tmp/req.txt --disable-pip --no-deps --progress-spinner off'
+# the tests that synthesize the stacks (aws-cdk-lib, the infra group; CI runs them in infra-synth): same command
+check infra_tests env JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 uv run --group infra pytest -q -p no:cacheprovider tests/test_infra_health_20261221.py
 cd ui || exit 1
 check ui_install npm ci --no-audit --no-fund -q
 check ui_types_current sh -c 'npm run gen:types && git diff --exit-code -- src/types/site-data.ts'

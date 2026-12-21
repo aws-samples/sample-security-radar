@@ -57,9 +57,10 @@ def input_hash(evidence: list[dict[str, Any]], model: str = llm.MODEL_BRIEF) -> 
 
 def validate(raw: dict[str, Any], evidence: list[dict[str, Any]]) -> dict[str, Any]:
     by_id = {e["item_id"]: f"{e.get('title', '')} {e.get('text', '')}" for e in evidence}
-    steps = {k: [analyst._check(s, by_id) for s in (raw.get(k) or []) if isinstance(s, dict)] for k in STEPS}
+    steps = {k: [analyst._check(s, by_id) for s in analyst.items_of(raw.get(k))] for k in STEPS}
     defenses, dropped = [], 0
-    for d in raw.get("defenses") or []:
+    ds = raw.get("defenses")
+    for d in [ds] if isinstance(ds, dict) else ds if isinstance(ds, list) else []:   # one object = one defence (analyst.items_of); other junk still counts as dropped
         if not isinstance(d, dict) or d.get("stage") not in STEPS or d.get("horizon") not in HORIZONS:
             dropped += 1                      # an unplaceable defence is not shown at a guessed step
             continue
@@ -68,6 +69,46 @@ def validate(raw: dict[str, Any], evidence: list[dict[str, Any]]) -> dict[str, A
     grounded = bool(sentences) and all(s["grounded"] for s in sentences)
     status = "empty" if not any(steps.values()) else ("ok" if grounded and not dropped else "partial")
     return {"steps": steps, "defenses": defenses, "dropped_defenses": dropped, "status": status}
+
+
+RETRY_INCOMPLETE_H = 24   # an empty / partial path is tried again with new evidence at most once a day
+
+
+def cited(row: dict[str, Any]) -> set[str]:
+    """Every item a stored path cites (steps and defences)."""
+    sents = [x for k in STEPS for x in (row.get("steps") or {}).get(k) or []] + list(row.get("defenses") or [])
+    return {c for x in sents if isinstance(x, dict) for c in x.get("cite") or []}
+
+
+def needs_rebuild(row: dict[str, Any] | None, item_ids: list[str], facts: dict[str, Any], now_iso: str,
+                  cooldown_h: float = 6) -> str | None:
+    """Why this path must be (re)built, or None to keep it — the brief's rule (analyst.needs_rewrite), from the event
+    alone, so a kept path costs no report read (R12.3).
+
+    12-01 → 12-12 live: 1,932 builds for 1,051 events; 737 rebuilt a path that was already ok, one event 168 times —
+    every new report changed the evidence hash and rewrote the whole path. An ok path now changes only when a fact the
+    code decided moved (severity / exploitation at once, CVEs after `cooldown_h`) or a report it cites left the
+    event; an empty / partial one is retried at most every RETRY_INCOMPLETE_H, and only if its evidence changed
+    (the caller checks the hash, then reads the reports)."""
+    if not row:
+        return "new"
+    status = row.get("status")
+    if status == "failed":
+        return "failed"
+    if not cited(row) <= set(item_ids):
+        return "cited_report_gone"
+    old = row.get("facts")
+    if old is not None:
+        for k in analyst.IMMEDIATE_FACTS:
+            if old.get(k) != facts.get(k):
+                return f"facts_{k}"
+        for k in ("cves", "amount"):
+            if old.get(k) != facts.get(k) and analyst._hours(str(row.get("generated_at") or ""), now_iso) >= cooldown_h:
+                return f"facts_{k}"
+    if status in ("empty", "partial"):
+        last = max(str(row.get("generated_at") or ""), str(row.get("checked_at") or ""))
+        return "incomplete" if analyst._hours(last, now_iso) >= RETRY_INCOMPLETE_H else None
+    return None
 
 
 def build(evidence: list[dict[str, Any]], now_iso: str, call: Any = None, model: str = llm.MODEL_BRIEF) -> dict[str, Any]:

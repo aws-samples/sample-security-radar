@@ -19,8 +19,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-
-from radar import removals, timeutil
+from radar import region, removals, timeutil
 
 
 def shard_rows(s3: Any, bucket: str) -> dict[str, list[str]]:
@@ -65,7 +64,7 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
-    sess = boto3.Session(region_name="ap-northeast-1")
+    sess = boto3.Session(region_name=region.name())
     table = sess.resource("dynamodb").Table(out["TableName"])
     rows = shard_rows(sess.client("s3"), out["SiteBucketName"])
     gone = orphans(rows, dynamo_exists(table))

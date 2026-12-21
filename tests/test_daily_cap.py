@@ -45,8 +45,10 @@ def test_the_lambda_handlers_install_the_gate(monkeypatch, table):  # noqa: F811
     import importlib
     monkeypatch.setenv("TABLE", "radar")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-1")
-    import radar.handlers as h
+    # gate first: importing radar.handlers installs its gate, and monkeypatch restores what it saw — set after the
+    # import it restored a gate bound to this test's moto table, and a later test's model call reached real AWS (hung)
     monkeypatch.setattr(llm, "gate", None)
+    import radar.handlers as h
     h = importlib.reload(h)
     assert llm.gate is h._bedrock_gate
     assert h._bedrock_gate(llm.MODEL_FAST) is True

@@ -20,9 +20,9 @@ import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import mitigate
+from radar import mitigate, region
 
-REGION = "ap-northeast-1"
+REGION = region.name()
 
 
 def main() -> int:

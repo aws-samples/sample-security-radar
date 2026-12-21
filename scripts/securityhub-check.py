@@ -13,7 +13,10 @@ from pathlib import Path
 import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
-REGION = "ap-northeast-1"
+sys.path.insert(0, str(ROOT / "src"))
+from radar import region
+
+REGION = region.name()
 
 
 def main() -> int:

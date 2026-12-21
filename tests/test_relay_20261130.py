@@ -3,6 +3,7 @@ that fetches only hosts of registered sources, caps the body, and is reached onl
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 
 import pytest
@@ -11,11 +12,15 @@ from radar import fetch, relay
 from radar.limits import Limits
 from radar.registry import BY_ID
 
+# a registered, enabled feed's URL (doonsec, the relay's own feed, was retired 2026-12-21: the relay refuses it now)
+FEED = BY_ID["anquanke"].url
+
 
 def test_an_unregistered_host_is_refused_not_fetched(monkeypatch):
     called = []
     monkeypatch.setattr(fetch, "http_get", lambda url, **k: called.append(url))
-    for url in ("https://example.org/x", "http://wechat.doonsec.com/rss.xml", "https://169.254.169.254/latest/meta-data/"):
+    for url in ("https://example.org/x", "http://wechat.doonsec.com/rss.xml", "https://169.254.169.254/latest/meta-data/",
+                "https://wechat.doonsec.com/rss.xml"):      # a retired source's host is no longer registered
         out = relay.fetch_one(url)
         assert out["error"] == "relay_refused" and "body_b64" not in out
     assert called == []
@@ -23,14 +28,14 @@ def test_an_unregistered_host_is_refused_not_fetched(monkeypatch):
 
 def test_a_registered_feed_comes_back_as_base64(monkeypatch):
     monkeypatch.setattr(fetch, "http_get", lambda url, **k: fetch.Response(200, "<rss>道</rss>"))
-    out = relay.fetch_one(BY_ID["doonsec"].url)
+    out = relay.fetch_one(FEED)
     assert out["status"] == 200 and base64.b64decode(out["body_b64"]).decode() == "<rss>道</rss>"
 
 
 def test_a_body_past_the_cap_is_refused(monkeypatch):
     monkeypatch.setattr(Limits, "RELAY_MAX_BYTES", 10)
     monkeypatch.setattr(fetch, "http_get", lambda url, **k: fetch.Response(200, "x" * 50))
-    out = relay.fetch_one(BY_ID["doonsec"].url)
+    out = relay.fetch_one(FEED)
     assert out["error"] == "too_large" and out["actual"] == 50 and out["limit"] == 10
 
 
@@ -41,20 +46,20 @@ def test_the_relays_fetch_error_reaches_the_collector_as_a_fetch_error(monkeypat
 
     class FakeLambda:
         def invoke(self, **kw):
-            assert json.loads(kw["Payload"])["url"] == BY_ID["doonsec"].url
+            assert json.loads(kw["Payload"])["url"] == FEED
             return {"Payload": P({"error": "network_error", "message": "timed out", "status": None})}
     import boto3
     monkeypatch.setattr(boto3, "client", lambda *a, **k: FakeLambda())
     monkeypatch.setenv("EGRESS_RELAY_ARNS", "arn:aws:lambda:ap-east-1:000000000000:function:relay")
     with pytest.raises(fetch.FetchError) as e:
-        fetch.relay_get(BY_ID["doonsec"].url)
+        fetch.relay_get(FEED)
     assert e.value.code == "network_error"
 
 
 def test_no_relay_configured_is_said(monkeypatch):
     monkeypatch.delenv("EGRESS_RELAY_ARNS", raising=False)
     with pytest.raises(fetch.FetchError) as e:
-        fetch.relay_get(BY_ID["doonsec"].url)
+        fetch.relay_get(FEED)
     assert e.value.code == "no_relay"
 
 
@@ -86,8 +91,9 @@ def test_a_relay_pinned_feed_never_tries_the_direct_path(monkeypatch):
     direct, relayed = [], []
     monkeypatch.setattr(fetch, "http_get", lambda url, **k: direct.append(url))
     monkeypatch.setattr(fetch, "relay_get", lambda url: relayed.append(url) or fetch.Response(200, rss))
-    raws, _ = collect.collect(BY_ID["doonsec"], {}, datetime(2026, 11, 30, 12, tzinfo=UTC))
-    assert direct == [] and relayed == [BY_ID["doonsec"].url] and len(raws) == 1
+    pinned = dataclasses.replace(BY_ID["anquanke"], via="relay", parser="feed_cst")   # a relay-pinned feed (registry)
+    raws, _ = collect.collect(pinned, {}, datetime(2026, 11, 30, 12, tzinfo=UTC))
+    assert direct == [] and relayed == [FEED] and len(raws) == 1
 
 
 def test_a_working_x_source_clears_a_degraded_mark_left_by_the_old_fallback(monkeypatch):

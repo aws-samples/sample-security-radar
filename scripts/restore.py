@@ -22,7 +22,7 @@ from botocore.exceptions import ClientError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import restore, timeutil
+from radar import region, restore, timeutil
 
 BUCKETS = {"site": "SiteBucketName", "raw": "RawBucketName", "code": "SaCodeBucketName"}
 # recovery windows — deliberate copy of infra/stack.py *_NONCURRENT_DAYS (the authority; tests/test_recovery.py keeps
@@ -54,7 +54,7 @@ def main() -> int:
     args = ap.parse_args()
     at = timeutil.parse(args.at)
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
-    sess = boto3.Session(region_name="ap-northeast-1")
+    sess = boto3.Session(region_name=region.name())
     if args.cmd == "table":
         src = out["TableName"]
         if args.to == src:

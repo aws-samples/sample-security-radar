@@ -133,7 +133,7 @@ def test_r1_8_the_analyze_station_keeps_a_structured_record_in_a_big_events_brie
     monkeypatch.setattr(h, "_store", store)
     for f in ("_daily_digest", "_cluster_judge", "_retitle_shadow"):
         monkeypatch.setattr(h, f, lambda now: [])
-    monkeypatch.setattr(analyst, "analyze", lambda ev_in, now: seen.append(ev_in) or {"status": "ok", "input_hash": "h"})
+    monkeypatch.setattr(analyst, "analyze", lambda ev_in, now, **_kw: seen.append(ev_in) or {"status": "ok", "input_hash": "h"})
     monkeypatch.setattr(h.timeutil, "now", lambda: __import__("datetime").datetime(2026, 11, 15, tzinfo=__import__("datetime").UTC))
     h.analyze_events({})
     assert "it_0057" in [e["item_id"] for e in seen[0]]

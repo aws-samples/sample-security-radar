@@ -250,21 +250,22 @@ def _open(req: urllib.request.Request | str, timeout: float, redirect: urllib.re
         req, timeout=timeout)
 
 
-def _gunzip(raw: bytes, status: int, url: str) -> bytes:
-    """gzip body → bytes, never more than HTTP_MAX_BYTES out. Why (docs/research/action/05 §3.7): the cap was applied to
+def _gunzip(raw: bytes, status: int, url: str, cap: int | None = None) -> bytes:
+    """gzip body → bytes, never more than `cap` (default Limits.HTTP_MAX_BYTES, read at call time) out. Why (docs/research/action/05 §3.7): the cap was applied to
     the compressed body only, so a 20 MB gzip bomb could expand to GBs and OOM the Collect Lambda — failing every source
     of its batch. Every member is read, as gzip.decompress did. A member cut before its end-of-stream marker (a dropped
     connection) or corrupt data fails the fetch, as gzip.decompress did (EOFError / BadGzipFile): returning the partial
     output would hand a partial feed over as if the run had succeeded."""
+    cap = cap or Limits.HTTP_MAX_BYTES
     out, rest = bytearray(), raw
     while rest:
         d = zlib.decompressobj(16 + zlib.MAX_WBITS)
         try:
-            out += d.decompress(rest, Limits.HTTP_MAX_BYTES + 1 - len(out))
+            out += d.decompress(rest, cap + 1 - len(out))
         except zlib.error as e:
             raise FetchError("bad_gzip", f"corrupt gzip body: {e}", status, url) from e
-        if len(out) > Limits.HTTP_MAX_BYTES or d.unconsumed_tail:
-            raise FetchError("too_large", f"gzip body expands past {Limits.HTTP_MAX_BYTES} bytes", status, url)
+        if len(out) > cap or d.unconsumed_tail:
+            raise FetchError("too_large", f"gzip body expands past {cap} bytes", status, url)
         if not d.eof:
             raise FetchError("bad_gzip", f"gzip body truncated after {len(raw)} bytes in, {len(out)} out", status, url)
         rest = d.unused_data.lstrip(b"\0")     # next member; zero padding between members is allowed (gzip.decompress)
@@ -297,10 +298,14 @@ def _open_retrying(req: urllib.request.Request, allow_hosts: frozenset[str] | No
 
 def http_get(url: str, headers: dict[str, str] | None = None, etag: str | None = None,
              last_modified: str | None = None, allow_hosts: frozenset[str] | None = None,
-             post_json: str | None = None, retry_connect_timeout: float | None = None) -> Response:
+             post_json: str | None = None, retry_connect_timeout: float | None = None,
+             max_bytes: int | None = None) -> Response:
     """`allow_hosts`: the URL came from feed content (collect.FOLLOWUP_HOSTS) — https on those hosts only, redirects
     included; anything else is refused before a request is made. `post_json`: the registry's body for an API that
-    answers only to POST (registry.Source.post_json) — no conditional headers then (a POST is not cacheable)."""
+    answers only to POST (registry.Source.post_json) — no conditional headers then (a POST is not cacheable).
+    `max_bytes`: the body cap, compressed and expanded (default Limits.HTTP_MAX_BYTES; one caller raises it:
+    Limits.CVE_DELTALOG_MAX_BYTES)."""
+    max_bytes = max_bytes or Limits.HTTP_MAX_BYTES
     if allow_hosts is not None and not _on_allowlist(url, allow_hosts):
         raise FetchError("host_not_allowed", f"follow-up URL is off the allowlist {sorted(allow_hosts)}", None, url)
     h = {"User-Agent": UA, "Accept-Encoding": "gzip", **(headers or {})}
@@ -315,11 +320,11 @@ def http_get(url: str, headers: dict[str, str] | None = None, etag: str | None =
                                  method="POST" if post_json is not None else "GET")
     try:
         with _open_retrying(req, allow_hosts, retry_connect_timeout) as r:
-            raw = r.read(Limits.HTTP_MAX_BYTES + 1)
-            if len(raw) > Limits.HTTP_MAX_BYTES:
-                raise FetchError("too_large", f"body exceeds {Limits.HTTP_MAX_BYTES} bytes", r.status, url)
+            raw = r.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise FetchError("too_large", f"body exceeds {max_bytes} bytes", r.status, url)
             if r.headers.get("Content-Encoding") == "gzip":
-                raw = _gunzip(raw, r.status, url)
+                raw = _gunzip(raw, r.status, url, max_bytes)
             charset = r.headers.get_content_charset() or "utf-8"
             return Response(r.status, raw.decode(charset, "replace"), r.headers.get("ETag"), r.headers.get("Last-Modified"))
     except urllib.error.HTTPError as e:

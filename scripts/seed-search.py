@@ -21,7 +21,7 @@ import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import search, timeutil
+from radar import region, search, timeutil
 from radar.dynamo import DynamoStore
 
 EVENTS_PREFIX = "data/events/"
@@ -73,7 +73,7 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
-    sess = boto3.Session(region_name="ap-northeast-1")
+    sess = boto3.Session(region_name=region.name())
     store = DynamoStore(sess.resource("dynamodb").Table(out["TableName"]))
     seed(sess.client("s3"), out["SiteBucketName"], store.events_updated_since("1970-01-01T00:00:00Z"), args.apply)
     return 0

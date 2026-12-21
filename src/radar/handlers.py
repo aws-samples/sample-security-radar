@@ -95,17 +95,23 @@ def _timed(station: str):
                 _store.begin_run()                  # a warm container must not serve last run's event window
             left = _time_left(_ctx)
             limit = round(left()) if left else None    # remaining at the start ≈ the function's timeout
+            # every station says where it was before a timeout (12-08: Mitigate timed out 48 of 51 runs with nothing
+            # logged after START); Publish runs its own, with phase timings
+            stop = _timeout_watchdog(station, left, {}) if station != "publish" else (lambda: None)
             ok = False
             try:
                 out = fn(event, _ctx)
                 ok = True
                 return out
             finally:
+                stop()
                 from radar import stationtime
                 el = time.monotonic() - t0
                 if _store is not None and hasattr(_store, "window_queries"):
+                    rcu = getattr(_store, "rcu", {})   # R12.1: this run's read units by read kind (the bill's unit)
                     log.info(json.dumps({"station": station, "window_queries": _store.window_queries,
-                                         "window_hits": _store.window_hits}))
+                                         "window_hits": _store.window_hits, "rcu": round(sum(rcu.values()), 1),
+                                         "rcu_by": {k: round(v, 1) for k, v in sorted(rcu.items())}}))
                 try:
                     if _store is not None:
                         stationtime.record(_store, station, el, limit, timeutil.now(), ok=ok)
@@ -150,6 +156,26 @@ def _earlier_cycle_running(execution: str | None, started: str | None) -> str:
         return "none"
 
 
+def _metered(station: str):
+    """R12.1 for the two multi-instance stations (Plan, Collect — not _timed: no single-writer run ledger): log the
+    read units this invocation used. Their store is not reset per run, so it logs the difference."""
+    import functools
+
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
+            before = dict(getattr(_store, "rcu", {}) or {})
+            try:
+                return fn(event, _ctx)
+            finally:
+                now_ = dict(getattr(_store, "rcu", {}) or {})
+                by = {k: round(v - before.get(k, 0.0), 1) for k, v in sorted(now_.items()) if v - before.get(k, 0.0) > 0}
+                log.info(json.dumps({"station": station, "rcu": round(sum(by.values()), 1), "rcu_by": by}))
+        return run
+    return wrap
+
+
+@_metered("plan")
 def plan(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     now = timeutil.now()
     inp = event.get("input", event) or {}            # the cycle passes {input, execution, started}; manual calls the input
@@ -194,6 +220,7 @@ def _collect_source(store: Any, sid: str, slot: str) -> dict[str, Any]:
     return {"source_id": sid, "key": key, "count": len(raws), "ok": ok}
 
 
+@_metered("collect")
 def collect_batch(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     """One Map iteration = a batch of sources (collect.batches). Host groups run concurrently, a host's sources
     serially; a source not started before COLLECT_DEADLINE_S is skipped — logged, its state untouched, so it is due
@@ -306,10 +333,13 @@ def process(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     raws.sort(key=lambda x: x.published_at or now)
     res = pipeline.ingest(raws, _store, now)
     latency.record(_store, res.held, now)     # published → held, for #/ops collect_latency (roadmap R0.5)
-    if res.anomalies:     # an event changed shape this cycle (radar.anomaly): #/ops error + the owner's ops push
-        anomaly.record(_store, res.anomalies, now)
-        log.error(json.dumps({"station": "process", "degraded": "event_anomaly", "count": len(res.anomalies),
-                              "first": res.anomalies[0]}, ensure_ascii=False))
+    if res.anomalies:     # an event changed shape this cycle (radar.anomaly): #/ops for every row, the alarm for new ones
+        # the EventAnomaly metric filter counts the literal "event_anomaly" in this log group: a repeat (same event and
+        # kind today, a loss flipping back between figures already alarmed on) stays on #/ops and logs nothing
+        loud = anomaly.record(_store, res.anomalies, now)
+        if loud:
+            log.error(json.dumps({"station": "process", "degraded": "event_anomaly", "count": len(loud),
+                                  "first": loud[0]}, ensure_ascii=False))
     if any(BY_ID.get(r.source_id) and BY_ID[r.source_id].board for r in raws):     # exchange notices ⇒ the board
         _store.put_source_state(announcements.BOARD_KEY, announcements.board_add(
             _store.get_source_state(announcements.BOARD_KEY), raws, BY_ID, timeutil.iso(now)))
@@ -357,14 +387,20 @@ def _structured_ids(ev: Any) -> set[str]:
 @_timed("analyze")
 def analyze_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     """Analyst station: P0/P1 events whose evidence changed get a (re)generated, code-validated brief."""
+    if event.get("op") == "model_check":      # deploy gate (scripts/verify.sh): do both tiers' models answer from here?
+        from radar import llm
+        return llm.model_check()
     from radar import analyst
     now = timeutil.now()
     since = timeutil.iso(now - timedelta(days=publish.Limits.PUBLISH_WINDOW_DAYS))
     store = _store
     if store is None:          # the station runs with its table; no table is a wiring fault, said — never a silent skip
         raise RuntimeError("analyze: no store (TABLE is not set)")
-    todo, kept, stamped, reasons = [], 0, 0, {}
+    todo, kept, stamped, regraded, reasons = [], 0, 0, [], {}
     now_iso = timeutil.iso(now)
+    # the window's P0 / P1 reports in one batched read, not one BatchGetItem per event (live 2026-12-08: ~2,170
+    # events — the first ~30 s of every run); _evidence, _structured_ids and _attack_paths then read the run cache
+    store.get_items([i for e in store.events_updated_since(since) if e.severity in ("P0", "P1") for i in e.item_ids])
     for ev in store.events_updated_since(since):
         if ev.severity not in ("P0", "P1"):
             continue
@@ -378,6 +414,14 @@ def analyze_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
                 ev.analysis = {**ev.analysis, "facts": facts}
                 store.put_event(ev)
                 stamped += 1
+            elif ev.analysis and len(regraded) < Limits.BRIEF_FACT_STAMPS_PER_RUN and \
+                    (new := analyst.regrade(ev.analysis, _evidence(ev))) != ev.analysis:
+                # a current card graded by an older grader (12-21: 54 partial cards whose numbers the cited reports
+                # hold as 「90 亿」 / a date / a stated fact): graded again, no model call; written only when it differs.
+                # Untrimmed evidence: trim_evidence may drop a cited report of a big event (read as unknown_citation)
+                ev.analysis = new
+                store.put_event(ev)
+                regraded.append(ev.event_id)   # its page shows the new grade (returned as changed)
             elif (ev.analysis or {}).get("input_hash") != analyst.input_hash(ev_in):
                 kept += 1                   # evidence moved but no code-decided fact did: the brief stays
             continue
@@ -388,7 +432,7 @@ def analyze_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     # attack paths first: ≤ ATTACK_PATHS_PER_CYCLE calls, and before 11-19 the briefs filled the run (avg 448 s of 600) so
     # the paths after them rarely started — 36 events built in 14 h while 660 P1s had none
     log.info(json.dumps({"station": "analyze", "to_rewrite": len(todo), "why": reasons, "kept_not_material": kept,
-                         "facts_stamped": stamped}))
+                         "facts_stamped": stamped, "regraded": len(regraded)}))
     paths = _attack_paths(now, since, left)
     try:
         judged = _send_judge(now, since, left)
@@ -401,7 +445,8 @@ def analyze_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
             deferred = min(len(todo), MAX_ANALYSES_PER_CYCLE) - len(done)   # said, not timed out: the next run takes them
             log.info(json.dumps({"station": "analyze", "deferred": deferred, "reason": "time_left", "left_s": round(left())}))
             break
-        ev.analysis = {**analyst.analyze(ev_in, timeutil.iso(now)), "facts": analyst.facts_of(ev)}
+        facts = analyst.facts_of(ev)    # said to the model too (analyst.facts_block), and stored to detect a move
+        ev.analysis = {**analyst.analyze(ev_in, timeutil.iso(now), facts=facts, domain=ev.domain), "facts": facts}
         store.put_event(ev)
         done.append(ev.event_id)
         log.info(json.dumps({"station": "analyze", "event": ev.event_id, "status": ev.analysis["status"],
@@ -418,31 +463,44 @@ def analyze_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
             st_ = dict(store_.get_source_state("__ghsa_alias__") or {})
             store_.put_source_state("__ghsa_alias__", {**st_, "last_error": {"at": timeutil.iso(now), "error": type(ex).__name__}})
     _retitle_shadow(now)
-    changed = sorted(set(event.get("changed") or []) | set(done) | set(dup) | set(paths) | set(aliased) | set(judged))
+    changed = sorted(set(event.get("changed") or []) | set(done) | set(dup) | set(paths) | set(aliased) | set(judged) | set(regraded))
     return {"changed": changed[:MAX_CHANGED_IDS], "full": bool(event.get("full")), "analysis_backlog": len(todo) - len(done),
             "analysis_deferred": deferred}
 
 
 def _attack_paths(now: datetime, since: str, left: Any = None) -> list[str]:
-    """R9.5: (re)build the attack path of P0 / P1 vulnerability events whose evidence changed, P0 first, at most
+    """R9.5: (re)build the attack path of P0 / P1 vulnerability events that need it (attack_path.needs_rebuild), P0 first, at most
     Limits.ATTACK_PATHS_PER_CYCLE model calls (the brief keeps its own budget). Returns the events whose page changed."""
     from radar import analyst, attack_path
     if _store is None:
         raise RuntimeError("attack_path: no store (TABLE is not set)")
-    todo = []
+    todo, stamped, now_iso = [], 0, timeutil.iso(now)
+    # the rows in batches of 100, not one GetItem per P0 / P1 event (~2,000 live 2026-12-08)
+    _store.get_source_states([attack_path.key(e.event_id) for e in _store.events_updated_since(since)
+                              if e.domain == "vuln" and e.severity in ("P0", "P1")])
     for ev in _store.events_updated_since(since):
         if ev.domain != "vuln" or ev.severity not in ("P0", "P1"):
             continue
-        path_in = analyst.trim_evidence(_evidence(ev), _structured_ids(ev))
         row = _store.get_source_state(attack_path.key(ev.event_id)) or {}
-        if row.get("input_hash") != attack_path.input_hash(path_in):
-            todo.append((0 if ev.severity == "P0" else 1, -_ts(ev.last_updated), ev.event_id, path_in))
+        facts = analyst.facts_of(ev)
+        why = attack_path.needs_rebuild(row or None, ev.item_ids, facts, now_iso)
+        if why is None:
+            if row and "facts" not in row and stamped < Limits.BRIEF_FACT_STAMPS_PER_RUN:
+                # a path from before R12.3, still current: record its facts, no model call (as the briefs, 11-19)
+                _store.put_source_state(attack_path.key(ev.event_id), {**row, "facts": facts})
+                stamped += 1
+            continue
+        path_in = analyst.trim_evidence(_evidence(ev), _structured_ids(ev))   # read only for a path that may change
+        if why == "incomplete" and row.get("input_hash") == attack_path.input_hash(path_in):
+            _store.put_source_state(attack_path.key(ev.event_id), {**row, "checked_at": now_iso})   # nothing new
+            continue
+        todo.append((0 if ev.severity == "P0" else 1, -_ts(ev.last_updated), ev.event_id, path_in, facts))
     done = []
-    for _, _, eid, path_in in sorted(todo)[:Limits.ATTACK_PATHS_PER_CYCLE]:
+    for _, _, eid, path_in, facts in sorted(todo, key=lambda x: x[:3])[:Limits.ATTACK_PATHS_PER_CYCLE]:
         if left is not None and left() < Limits.MODEL_CALL_RESERVE_S:
             log.info(json.dumps({"station": "attack_path", "deferred": len(todo) - len(done), "reason": "time_left"}))
             break
-        row = attack_path.build(path_in, timeutil.iso(now))
+        row = {**attack_path.build(path_in, timeutil.iso(now)), "facts": facts}
         _store.put_source_state(attack_path.key(eid), row)
         done.append(eid)
         log.info(json.dumps({"station": "attack_path", "event": eid, "status": row["status"], "reason": row.get("reason"),
@@ -806,7 +864,7 @@ def publish_site(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     pending = set(led.get("ids") or [])
     full = bool(event.get("full") or led.get("full"))
     incoming = set(event.get("changed") or [])
-    changed = None if full else incoming | pending
+    changed = None if full else incoming        # the ledger's ids reach the build as `queued` (one path)
     # R5.2 (audit 05 1.5): the cycle's change list lived only in this invocation's input — a Publish that timed out or
     # failed lost it, and those events' pages stayed stale until they changed again. Recorded before the build; a run
     # that finishes replaces it with what it deferred (below), a run that dies leaves it for the next one.
@@ -822,7 +880,7 @@ def publish_site(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     try:
         docs = publish.build(_store, now, changed, enrich=lambda cves: _enrich(cves, now, left),
                              aws_fix=lambda cves: _aws_fix(cves, now), time_left=left,
-                             deferred=deferred, timings=timings)
+                             deferred=deferred, timings=timings, queued=pending)
     finally:
         stop()
     t.append(time.monotonic())
@@ -837,6 +895,14 @@ def publish_site(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
         list(ex.map(put, docs.items()))
     t.append(time.monotonic())
     _surge(docs["events.json"]["events"], now)
+    try:   # a feed failing every run for SOURCE_DEAD_DAYS: logged once per failure streak (the SourceDead alarm)
+        if _store is None:
+            raise RuntimeError("no store (TABLE is not set)")
+        for r in publish.announce_dead(_store, now):     # #/ops lists every dead source each cycle
+            log.error(json.dumps({"station": "publish", "degraded": "source_dead", "source": r["source_id"],
+                                  "since": r["since"], "days": r["days"], "error": r["error"]}, ensure_ascii=False))
+    except Exception as e:  # noqa: BLE001 — the site is published either way; the log says the check did not run
+        log.warning(json.dumps({"station": "publish", "degraded": "dead_check_unavailable", "error": str(e)[:200]}))
     if deferred or pending or led.get("full") or full:
         _store.put_source_state(PENDING_KEY, {"ids": deferred, "at": timeutil.iso(now)})
     _publish_feeds(bucket, docs["events.json"]["events"], now, set(deferred))
@@ -1002,6 +1068,10 @@ def respond_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     budget = respond.Budget(per_day - len(led["reviews"]), scan_ok, nowi[:10], s3_targets=targets_mod.on("s3"),
                             routes=dict(targets_mod.CHANNEL), now=nowi,
                             event_reviews=respond.event_reviews_on(dict(os.environ)))
+    try:   # the requirement pack once a cycle: decide hands its free slots out oldest waiter first (respond.Pack)
+        budget.pack = aws.requirement_pack(led.get("requirement_pack"))
+    except (ClientError, BotoCoreError, KeyError) as e:   # unlisted ⇒ each refused event backs off on its own (retry_at)
+        log.warning(json.dumps({"station": "respond", "degraded": "requirement_pack_unlisted", "error": str(e)[:300]}))
     cn_down = "continuum_unavailable"   # the error every Continuum op records while env is None
     try:
         # GitHub environment failures back off to hourly (a service-side 500 must not be retried every cycle)
@@ -1126,6 +1196,8 @@ def respond_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     for ev, *_rest, st in work:
         (open_ids.add if respond.has_open_jobs(st) else open_ids.discard)(ev.event_id)
     led["open_jobs"] = sorted(open_ids)
+    if budget.pack is not None:   # the status row: full or not, and which events wait for a slot (oldest first)
+        led["requirement_pack"] = budget.pack.status([(w[0].event_id, w[4]) for w in work], nowi)
     led["evaluated"] = evaluated
     if env:
         led["resources"] = aws.resources(env)
@@ -1133,7 +1205,9 @@ def respond_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
         try:
             before = dict(led.get("requirements") or {})
             gone, led["requirements"] = respond.prune_plan(aws.requirement_names(), led.get("requirements") or {},
-                                                           nowi[:10], publish.Limits.REQUIREMENT_TTL_DAYS)
+                                                           nowi[:10], publish.Limits.REQUIREMENT_TTL_DAYS,
+                                                           want_free=max(publish.Limits.SA_PACK_FREE_SLOTS, len(
+                                                               (led.get("requirement_pack") or {}).get("waiting") or [])))
             failed = aws.delete_requirements(gone) if gone else []
             for n in failed:   # refused ⇒ keep its clock, so it is retried tomorrow instead of getting a fresh grace period
                 led["requirements"][n] = before.get(n, nowi[:10])
@@ -1200,7 +1274,11 @@ def mitigate_events(event: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
     """Mitigate station (M3): affected targets → WAF plans → read-only check → staged apply on radar-owned web ACLs.
     Its own Lambda and role (UpdateWebACL scoped to the radar prefix); a failure never blocks publish."""
     from radar import mitigate_aws, mitigate_station
-    out = mitigate_station.run(_store, mitigate_aws, timeutil.now())
+    ch = list(event.get("changed") or [])
+    # None ⇒ every windowed event: asked for (full), a list that may have been cut at the cap, or a Respond that failed
+    # partway (responses it wrote are not in the list)
+    full = bool(event.get("full")) or len(ch) >= MAX_CHANGED_IDS or "respond_error" in event
+    out = mitigate_station.run(_store, mitigate_aws, timeutil.now(), None if full else ch)
     log.info(json.dumps({"station": "mitigate", **out}))
     changed = sorted(set(event.get("changed") or []) | set(out["events"]))
     return {"changed": changed[:MAX_CHANGED_IDS], "full": bool(event.get("full"))}

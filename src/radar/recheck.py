@@ -27,9 +27,11 @@ def diff(store: Store, now: datetime, since_days: int, domain: str | None = None
     seen = skipped = 0
     # a snapshot, not the live iterator: a write during the loop (a bug, or a cycle writing meanwhile) must not make the
     # loop see its own rewrites (CI 2026-11-20: mutation M1334 — a put_event inside the loop — hung for 300 s twice)
-    for ev in list(store.events_updated_since(since)):
-        if domain and ev.domain != domain:
-            continue
+    evs = [e for e in store.events_updated_since(since) if not domain or e.domain == domain]
+    # one batched read of every report, not one per event (12-09: 9,221 events took ~20 min, past the 900 s the
+    # ship wrapper allowed — the same per-event read Mitigate and Analyze lost to on 12-08)
+    store.get_items([i for e in evs for i in e.item_ids])
+    for ev in evs:
         items = store.get_items(ev.item_ids)
         if not items:
             skipped += 1                       # an event whose reports are gone cannot be recomputed: said, not counted

@@ -104,6 +104,9 @@ class Event:
     entities: list[str] = field(default_factory=list)
     chains: list[str] = field(default_factory=list)
     cves: list[str] = field(default_factory=list)
+    # the CVEs a report of this event names alone (pipeline._core_cves) — the rest were lent by multi-CVE advisories.
+    # Empty on events stored before 1.6.37 until their next recompute: find_events then treats every CVE as the event's
+    core_cves: list[str] = field(default_factory=list)
     tx: list[dict[str, Any]] = field(default_factory=list)
     summary: str | None = None
     # publication time of the evidence that last raised level (≤V3) or exploitation; drives P0 freshness

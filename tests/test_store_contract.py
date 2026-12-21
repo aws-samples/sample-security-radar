@@ -70,8 +70,12 @@ def test_base_table_reads_are_strongly_consistent():
     s = DynamoStore(Spy())
     s.get_item("x"); s.get_items(["y"]); s.event_ids_for_key("cve:CVE-1")   # distinct ids: the run cache answers repeats
     assert calls[0][1]["ConsistentRead"] is True
-    assert calls[1][1]["RequestItems"]["radar"]["ConsistentRead"] is True
-    assert calls[2][1]["ConsistentRead"] is True
+    # R12.2: reports are read eventually consistent first (half the price) — and exactly the case above (nothing came
+    # back) is read again strongly, so a just-written report is never lost
+    assert calls[1][1]["RequestItems"]["radar"]["ConsistentRead"] is False
+    assert calls[2][0] == "batch_get_item" and calls[2][1]["RequestItems"]["radar"]["ConsistentRead"] is True
+    assert calls[2][1]["RequestItems"]["radar"]["Keys"] == [{"pk": "ITEM#y", "sk": "META"}]
+    assert calls[3][1]["ConsistentRead"] is True
 
 
 def test_dynamo_response_delete_keeps_the_event_row(table):

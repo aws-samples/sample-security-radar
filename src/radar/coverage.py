@@ -47,7 +47,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("gitlab", "补丁以 GitLab MR 交付", "continuum",
                "GitLab 源环境（项目 access token 建一次 integration，token 只进 Continuum）：同一条链，补丁以 MR 交付",
                "gitlab_mrs", "needs_user"),
-    Capability("collector", "基础设施上下文 Collector", "continuum", "雷达运行在 ap-northeast-1，Collector 必须与环境同在 us-east-1，采不到雷达的资源", None, "not_applicable"),
+    Capability("collector", "基础设施上下文 Collector", "continuum", "Collector 必须与环境同在 us-east-1，雷达运行在自己的 Region，采不到雷达的资源", None, "not_applicable"),
     Capability("pentest", "渗透测试验证可利用性", "security_agent", "目标是代码仓库而非对外站点；雷达 UI 本身在 Basic Auth 之后", None, "not_applicable"),
 )
 

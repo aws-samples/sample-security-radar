@@ -105,7 +105,7 @@ def generate(evs: list[Event], now: datetime, call: analyst.Call | None = None, 
     if raw is None:
         return {**base, **empty, "status": "failed", "reason": "bad_json"}
     by_id = _evidence(rows)
-    out = {k: [analyst._check(s, by_id) for s in (raw.get(k) or []) if isinstance(s, dict)] for k in SECTIONS}
+    out = {k: [analyst._check(s, by_id) for s in analyst.items_of(raw.get(k))] for k in SECTIONS}
     sentences = [s for k in SECTIONS for s in out[k]]
     status = "ok" if sentences and all(s["grounded"] for s in sentences) else "partial"
     return {**base, **out, "status": status, "reason": None}

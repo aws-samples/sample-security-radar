@@ -3,7 +3,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
-export AWS_REGION=ap-northeast-1
 # the build id the page compares with version.json to offer a reload after a deploy (roadmap R3.3)
 RADAR_BUILD="$(git rev-parse --short HEAD)"   # separate from export: a failing git must stop the script (SC2155)
 export RADAR_BUILD

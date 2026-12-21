@@ -96,3 +96,28 @@ def test_cloudwatch_is_allowed_to_publish_to_the_topic_and_only_from_this_accoun
     block = re.search(r"alerts\.add_to_resource_policy\(.*?\)\)\)\n", STACK, re.DOTALL).group(0)
     assert '"sns:Publish"' in block and 'ServicePrincipal("cloudwatch.amazonaws.com")' in block
     assert '"aws:SourceAccount": self.account' in block and "alarm:*" in block
+
+
+def test_every_single_writer_station_has_an_errors_alarm():
+    """Live 2026-12-08: Mitigate timed out in up to 78 runs a day for five days and nothing fired — its step failure is
+    caught by the cycle, so CycleFailed stayed green. A Lambda timeout counts in the function's Errors metric."""
+    tree = ast.parse(STACK)
+    loops = [n for n in ast.walk(tree) if isinstance(n, ast.For) and "alarm(" in ast.unparse(n)
+             and "metric_errors" in ast.unparse(n)]
+    assert loops, "no per-station Errors alarm loop"
+    covered = {e.elts[1].id for e in loops[0].iter.elts}
+    assert covered >= {"process_fn", "analyze_fn", "publish_fn", "respond_fn", "notify_fn", "mitigate_fn"}, covered
+
+
+def test_the_mitigate_station_has_memory_headroom_for_its_window():
+    """Live 2026-12-08 after v1.6.46: Mitigate peaked at 420 MB of 512 (its run cache holds the 30-day window's 25 k
+    reports, as it did before the batching) — 18 % left and growing with the window."""
+    m = re.search(r'mitigate_fn = fn\("MitigateFn", "mitigate_events", \d+, memory=(\d+)', STACK)
+    assert m and int(m.group(1)) >= 1024
+
+
+def test_the_analyze_station_has_a_full_vcpu():
+    """Live 2026-12-09: 53 Analyze runs averaged 130 s with ~25 s of model calls — the rest is CPU (cluster candidates,
+    Event decoding) and reads; 512 MB is ~0.3 vCPU. 1769 MB is one full vCPU (Publish has run on it since 11-11)."""
+    m = re.search(r'analyze_fn = fn\("AnalyzeFn", "analyze_events", \d+, memory=(\d+)', STACK)
+    assert m and int(m.group(1)) >= 1769

@@ -245,3 +245,11 @@ def test_a_poc_held_back_for_lack_of_time_is_never_given_up(monkeypatch, caplog)
     runs = _poc_runs(monkeypatch, [False] * (Limits.POC_RETRIES + 1), caplog)
     assert all(gone not in {r.guid for r in raws} for raws, _, _ in runs)
     assert [sum((st.get("poc_misses") or {}).values()) for _, st, _ in runs] == [0] * len(runs)
+
+
+def test_a_large_cap_lets_a_large_gzip_body_through(monkeypatch):
+    # the delta log's own cap (Limits.CVE_DELTALOG_MAX_BYTES) reaches the decompression, not only the compressed read
+    monkeypatch.setattr(Limits, "HTTP_MAX_BYTES", 10_000)
+    body = gzip.compress(b"a" * 50_000)
+    monkeypatch.setattr(fetch, "_open", lambda *a, **k: _Resp(body, encoding="gzip"))
+    assert len(fetch.http_get("https://example.org/feed", max_bytes=100_000).body) == 50_000

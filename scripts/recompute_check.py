@@ -19,7 +19,7 @@ import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import recheck
+from radar import recheck, region
 from radar.dynamo import DynamoStore
 
 REPORT = ROOT / "build" / "recompute-check.json"
@@ -31,7 +31,7 @@ def main() -> int:
     ap.add_argument("--domain", choices=["vuln", "web3", "incident"])
     a = ap.parse_args()
     out = json.loads((ROOT / "build" / "outputs.json").read_text())["SecurityRadar"]
-    store = DynamoStore(boto3.Session(region_name="ap-northeast-1").resource("dynamodb").Table(out["TableName"]))
+    store = DynamoStore(boto3.Session(region_name=region.name()).resource("dynamodb").Table(out["TableName"]))
     rep = recheck.diff(store, datetime.now(UTC), a.days, a.domain)
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     dirty = bool(subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--", "src"], capture_output=True, text=True,

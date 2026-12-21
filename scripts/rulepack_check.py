@@ -21,14 +21,14 @@ import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from radar import rulepack
+from radar import region, rulepack
 from radar.dynamo import DynamoStore
 
 
 def _store() -> DynamoStore:
     stage = os.environ.get("STAGE", "")
     outputs = json.loads((ROOT / "build" / f"outputs{'-' + stage if stage else ''}.json").read_text())
-    table = boto3.resource("dynamodb", region_name="ap-northeast-1").Table(outputs[f"SecurityRadar{stage.capitalize()}"]["TableName"])
+    table = boto3.resource("dynamodb", region_name=region.name()).Table(outputs[f"SecurityRadar{stage.capitalize()}"]["TableName"])
     return DynamoStore(table)
 
 

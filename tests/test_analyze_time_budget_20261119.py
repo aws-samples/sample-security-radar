@@ -26,7 +26,7 @@ def station(monkeypatch):
     monkeypatch.setattr(h, "_store", store)
     for f in ("_daily_digest", "_cluster_judge", "_retitle_shadow"):
         monkeypatch.setattr(h, f, lambda now: [])
-    monkeypatch.setattr(analyst, "analyze", lambda ev_in, now: calls.append("brief") or {"status": "ok", "input_hash": "h"})
+    monkeypatch.setattr(analyst, "analyze", lambda ev_in, now, **_kw: calls.append("brief") or {"status": "ok", "input_hash": "h"})
     monkeypatch.setattr(attack_path, "build", lambda ev, now: calls.append("path") or
                         {"status": "ok", "input_hash": "p", "steps": {}, "defenses": []})
     monkeypatch.setattr(h.timeutil, "now", lambda: dt.datetime(2026, 11, 19, 12, tzinfo=dt.UTC))

@@ -63,8 +63,8 @@ expect = tests/test_pipeline_replay.py::test_replay_is_idempotent
 
 [M11 bridging item no longer merges clusters]
 file = src/radar/pipeline.py
-find = return ranked[0], [e for e in ranked[1:] if e in strong_hit and not _different_stories(cache[ranked[0]], cache[e], item_cves)]
-replace = return ranked[0], []
+find = return ranked[0], [e for e in ranked[1:] if e in strong_hit
+replace = return ranked[0], [e for e in [] if e in strong_hit
 expect = tests/test_pipeline_replay.py::test_php2shell_named_and_cve_clusters_merge_and_thn_counts_once
 
 [M12 collector failure not counted]
@@ -99,8 +99,8 @@ expect = tests/test_handlers.py::test_process_picks_up_batches_left_by_a_failed_
 
 [M17 eventually-consistent reads]
 file = src/radar/dynamo.py
-find = r = self.t.get_item(Key={"pk": pk, "sk": sk}, ConsistentRead=True).get("Item")
-replace = r = self.t.get_item(Key={"pk": pk, "sk": sk}).get("Item")
+find = resp = self.t.get_item(Key={"pk": pk, "sk": sk}, ConsistentRead=True, ReturnConsumedCapacity="TOTAL")
+replace = resp = self.t.get_item(Key={"pk": pk, "sk": sk}, ReturnConsumedCapacity="TOTAL")
 expect = tests/test_store_contract.py::test_base_table_reads_are_strongly_consistent
 
 [M18 empty parse of a 200 reported as ok]
@@ -135,20 +135,20 @@ expect = tests/test_pipeline_replay.py::test_old_event_escalated_now_is_p0_again
 
 [M24 analysis number grounding disabled]
 file = src/radar/analyst.py
-find = if (len(plain) >= 2 or "." in plain) and not re.search(rf"(?<![\d.]){re.escape(plain)}(?![\d]|\.\d)", src):
-replace = if False:
+find = if not (len(plain) >= 2 or "." in plain) or _in(n, after, src, values):
+replace = if True:
 expect = tests/test_analyst.py::test_fabricated_number_is_flagged_not_dropped
 
 [M25 month-name normalisation removed]
 file = src/radar/analyst.py
 find = t = re.sub(rf"\b{name}\b", f"{name} {num}", t)
 replace = pass
-expect = tests/test_analyst.py::test_month_name_date_is_grounded_regression
+expect = tests/test_analysis_quality_20261221.py::test_a_month_without_a_day_is_still_grounded_by_the_month_name
 
 [M26 analysis cache bypassed ⇒ re-call LLM every cycle]
 file = src/radar/handlers.py
-find = if why is None:
-replace = if False:
+find = why = analyst.needs_rewrite(ev.analysis, ev_in, facts, now_iso)
+replace = why = "forced"
 expect = tests/test_handlers.py::test_analyze_station_only_reanalyses_changed_p0_p1
 
 [M27 stale events on the NOW board]
@@ -443,12 +443,12 @@ expect = tests/test_respond.py::test_a_failing_submit_never_buys_a_scan
 file = src/radar/pipeline.py
 find = if is_roundup(item) or lists_cves(item) or len(strong_hit) > Limits.MERGE_MAX_EVENTS_PER_ITEM:
 replace = if lists_cves(item) or len(strong_hit) > Limits.MERGE_MAX_EVENTS_PER_ITEM:
-expect = tests/test_pipeline_replay.py::test_kev_catalog_announcement_listing_two_cves_does_not_merge_their_events
+expect = tests/test_roundup_titled_cves_20261208.py::test_a_kev_roundup_naming_both_cves_in_its_title_does_not_merge_their_events
 
 [M79 a roundup indexes its CVEs on the event it attached to (the next ordinary item re-merges)]
 file = src/radar/pipeline.py
-find = return [k for k in item.keys if not (k.startswith("cve:") and (is_roundup(item) or lists_cves(item)))
-replace = return [k for k in item.keys if not (k.startswith("cve:") and (lists_cves(item)))
+find = if not (k.startswith("cve:") and (is_roundup(item) or lists_cves(item)))
+replace = if not (k.startswith("cve:") and (lists_cves(item)))
 expect = tests/test_pipeline_replay.py::test_a_roundup_attaches_without_indexing_its_cves_so_a_later_item_cannot_re_merge
 
 [M80 spend cap only looks at days with spend (an old expensive day keeps blocking scans)]
@@ -501,8 +501,8 @@ expect = tests/test_respond.py::test_a_gitlab_target_is_never_also_submitted_to_
 
 [M88 only the GitHub environment had its schedule reconciled (a GitLab env created with P7D keeps a weekly paid scan)]
 file = src/radar/continuum_aws.py
-find = if envs and (cn.get_environment(environmentId=env)["configuration"]["codeConfiguration"].get("environmentConfiguration")
-replace = if False and (cn.get_environment(environmentId=env)["configuration"]["codeConfiguration"].get("environmentConfiguration")
+find = if envs and policy_drift(cn.get_environment(environmentId=env)["configuration"]["codeConfiguration"]):
+replace = if False and policy_drift(cn.get_environment(environmentId=env)["configuration"]["codeConfiguration"]):
 expect = tests/test_channels.py::test_every_repository_environment_has_its_schedule_reconciled
 
 [M89 one repository channel failing takes the S3 environment and the other channel down]
@@ -862,8 +862,8 @@ expect = tests/test_securityhub.py::test_a_pair_no_longer_affected_is_archived_o
 
 [M150 web3: tickers / chains / mixers / reporters count as victim names again]
 file = src/radar/keys.py
-find = return toks - MATCH_STOP
-replace = return toks
+find = return {t for t in toks if not _stop(t)} - MATCH_STOP
+replace = return {t for t in toks if not _stop(t)}
 expect = tests/test_keys_signals.py::test_entity_tokens_drop_words_that_name_no_victim
 
 [M151 tokens: names next to Chinese text are lost again (no \b between Latin and CJK)]
@@ -1042,7 +1042,7 @@ expect = tests/test_pipeline_replay.py::test_a_title_with_both_loss_and_freeze_d
 
 [M181 amounts: a body number takes the title's measure only (body clauses ignored)]
 file = src/radar/pipeline.py
-find = body_losses = signals.stated_losses(it.text)
+find = body_losses = [] if signals.not_incident_head(it.title or "") else signals.stated_losses(it.text)
 replace = body_losses = []
 expect = tests/test_pipeline_replay.py::test_a_number_from_the_body_takes_the_measure_of_its_body_clause
 
@@ -1450,8 +1450,8 @@ expect = tests/test_pipeline_replay.py::test_a_context_digest_does_not_lend_its_
 
 [M291 cluster: title-case common words ("One", "Multiple", "October") count as names]
 file = src/radar/keys.py
-find = return toks - MATCH_STOP - COMMON_WORDS
-replace = return toks - MATCH_STOP
+find = stops = _ENTITY_STOP | COMMON_WORDS
+replace = stops = _ENTITY_STOP
 expect = tests/test_keys_signals.py::test_common_english_words_at_a_sentence_start_are_not_names
 
 [M292 cluster: the name window is fixed from first_seen (a long-running incident splits after 3 days)]
@@ -1594,8 +1594,8 @@ expect = tests/test_cvemeta.py::test_publish_defers_pages_it_has_no_time_for_mos
 
 [M315 publish: deferred pages are dropped instead of carried to the next run]
 file = src/radar/handlers.py
-find = changed = None if full else incoming | pending
-replace = changed = None if full else incoming
+find = deferred=deferred, timings=timings, queued=pending)
+replace = deferred=deferred, timings=timings, queued=None)
 expect = tests/test_stationtime.py::test_deferred_pages_are_published_by_the_next_run
 
 [M316 ops: a station near its timeout is not reported]
@@ -1678,8 +1678,8 @@ expect = tests/test_sighting.py::test_a_date_only_first_report_is_flagged
 
 [M329 publish: late EPSS / CVE records do not rebuild the pages that carry them]
 file = src/radar/publish.py
-find = detail = [ev for ev in pages if changed is None or ev.event_id in changed or set(ev.cves) & touched]
-replace = detail = [ev for ev in pages if changed is None or ev.event_id in changed]
+find = detail = [ev for ev in pages if changed is None or ev.event_id in wanted or set(ev.cves) & touched]
+replace = detail = [ev for ev in pages if changed is None or ev.event_id in wanted]
 expect = tests/test_enrich.py::test_epss_that_arrives_later_rebuilds_the_page
 
 [M330 enrich: a changed CVE record is not "touched"]
@@ -1882,8 +1882,8 @@ expect = tests/test_amount_sanity.py::test_a_backfilled_story_is_checked_for_a_s
 
 [M363 cluster: a later report of the victim with the same loss opens a new event (Bitget ×3)]
 file = src/radar/pipeline.py
-find = or _same_loss_later(ev, item, k))):
-replace = or False)):
+find = or _same_loss_later(ev, item, k)
+replace = or False
 expect = tests/test_amount_sanity.py::test_a_later_report_of_the_victim_with_a_matching_loss_is_the_same_theft
 
 [M364 cluster: the same victim's different theft joins on the name alone]
@@ -2555,7 +2555,7 @@ expect = tests/test_collect_guards.py::test_one_unreadable_poc_degrades_only_its
 
 [M583 gzip decompressed without an output cap (a bomb OOMs the Collect batch)]
 file = src/radar/fetch.py
-find = if len(out) > Limits.HTTP_MAX_BYTES or d.unconsumed_tail:
+find = if len(out) > cap or d.unconsumed_tail:
 replace = if False:
 expect = tests/test_collect_guards.py::test_a_gzip_bomb_is_refused_not_decompressed
 
@@ -2789,7 +2789,7 @@ expect = tests/test_cluster_judge.py::test_the_verdict_ledger_is_sharded_and_kee
 
 [M822 cluster judge: the sweep ignores the time window (compares far-apart events)]
 file = src/radar/cluster_judge.py
-find = while k >= 0 and tb - prep[k][0] <= win:
+find = while k >= 0 and rows[j][0] - rows[k][0] <= win:
 replace = while k >= 0:
 expect = tests/test_cluster_judge.py::test_the_sweep_finds_exactly_the_pairs_of_the_all_pairs_loop_and_is_fast
 
@@ -3881,8 +3881,8 @@ expect = tests/test_fetch_ipv4.py::test_a_host_with_ipv4_resolves_to_ipv4_only
 
 [M1144 registry: a feed whose AWS egress is blocked keeps fetching direct (doonsec timeouts)]
 file = src/radar/registry.py
-find = return Source(sid, name, tier, org, domain, parser, url, o[1], via=o[0], notes=o[2])
-replace = return Source(*row)
+find = return Source(sid, name, tier, org, domain, parser, url, o[1], via=o[0],
+replace = return Source(*row,
 expect = tests/test_registry_overrides.py::test_an_overridden_feed_is_fetched_through_the_relay_and_says_why
 
 [M1145 collect: a timed-out / blocked direct feed is not retried through the egress relay]
@@ -3937,7 +3937,7 @@ expect = tests/test_pipeline_replay.py::test_a_review_linking_many_advisories_do
 file = src/radar/pipeline.py
 find = and not _same_victim([item.entity], ev.entities):
 replace = and False:
-expect = tests/test_pipeline_replay.py::test_a_hack_database_record_for_another_victim_does_not_join_a_big_incident
+expect = tests/test_merge_guards_20261221_amounts_cves.py::test_a_hack_record_of_another_victim_does_not_join_through_the_figure_the_event_held
 
 [M1154 amounts: prose side stories dispute agreeing hack-database figures (Binance P0 → P1)]
 file = src/radar/pipeline.py
@@ -3971,8 +3971,8 @@ expect = tests/test_keys_signals.py::test_a_months_tally_is_a_roundup_and_compan
 
 [M1159 signals: an amount called stolen reads as a freeze when the clause mentions freezing (Binance frozen > loss)]
 file = src/radar/signals.py
-find = own = "loss" if _STOLEN_AFTER.match(c, b) else _stretch_kind(c[lo:hi])   # amount_mentions
-replace = own = _stretch_kind(c[lo:hi])
+find = own = "loss" if _STOLEN_AFTER.match(c, b) and not _ATTACKER_MOVES.search(c, lo, hi) \
+replace = own = "loss" if False and not _ATTACKER_MOVES.search(c, lo, hi) \
 expect = tests/test_keys_signals.py::test_an_amount_called_stolen_is_the_loss_even_in_a_clause_about_a_freeze
 
 [M1160 signals: a body amount called stolen is not a stated loss when the clause mentions freezing]
@@ -4103,7 +4103,7 @@ expect = tests/test_amount_sanity.py::test_a_close_but_not_equal_figure_months_l
 
 [M1182 clustering: a dropped headline word matches as a plain name, without the figure]
 file = src/radar/pipeline.py
-find = if k in late and not _same_loss_later(ev, item, k):
+find = if k in late and not (_same_loss_later(ev, item, k) or _follow_up_later(ev, item, k)):
 replace = if False:
 expect = tests/test_amount_sanity.py::test_a_dropped_headline_word_finds_a_story_only_through_the_figure
 
@@ -4127,8 +4127,8 @@ expect = tests/test_pipeline_replay.py::test_an_advisory_does_not_follow_a_cited
 
 [M1186 clustering: two flaws with disjoint CVEs merge through a report naming neither]
 file = src/radar/pipeline.py
-find = if a.cves and b.cves and not set(a.cves) & set(b.cves) and not (item_cves & set(a.cves) and item_cves & set(b.cves)):
-replace = if False:
+find = if a.cves and b.cves and not set(a.cves) & set(b.cves) and not (
+replace = if False and (
 expect = tests/test_pipeline_replay.py::test_two_flaws_with_no_cve_in_common_do_not_merge_through_a_report_naming_neither
 
 [M1187 anomaly: an event absorbing another domain's event is not reported (2026-11-12, Binance into a vuln event)]
@@ -4199,8 +4199,8 @@ expect = tests/test_anomaly.py::test_a_cycle_reports_through_ingest_and_the_ledg
 
 [M1198 process: the cycle's anomalies are found but never stored]
 file = src/radar/handlers.py
-find = anomaly.record(_store, res.anomalies, now)
-replace = pass
+find = loud = anomaly.record(_store, res.anomalies, now)
+replace = loud = []
 expect = tests/test_handlers.py::test_process_records_the_cycles_anomalies_for_the_ops_page
 
 [M1199 publish: #/ops is built without the anomaly ledger]
@@ -4679,8 +4679,8 @@ expect = tests/test_moves.py::test_a_moved_report_leaves_with_its_keys_and_both_
 
 [M1281 moves: an event keeps the keys of a report it no longer holds]
 file = src/radar/moves.py
-find = new.keys = event_keys(items)
-replace = new.keys = sorted(set(ev.keys) | set(event_keys(items)))
+find = new.keys = event_keys(items, new)
+replace = new.keys = sorted(set(ev.keys) | set(event_keys(items, new)))
 expect = tests/test_moves.py::test_a_moved_report_leaves_with_its_keys_and_both_events_are_recomputed
 
 [M1282 moves: a replay sends a moved report back to the rules]
@@ -5039,8 +5039,8 @@ expect = tests/test_pipeline_replay.py::test_a_digest_already_in_an_event_stays_
 
 [M1344 digest: every outlet's Patch Tuesday review is its own event]
 file = src/radar/pipeline.py
-find = who = "" if kind == "patch-tuesday" else f":{item.org}"
-replace = who = f":{item.org}"
+find = who = "" if kind in ("patch-tuesday", "loss-tally") else f":{item.org}"
+replace = who = "" if kind == "loss-tally" else f":{item.org}"
 expect = tests/test_pipeline_replay.py::test_the_same_digest_from_several_outlets_is_one_event_and_an_outlets_weekly_stays_its_own
 
 [M1345 digest: a vendor's "Security Bulletin" or a newsletter that was breached is taken for a digest]
@@ -5065,7 +5065,7 @@ expect = tests/test_api_read.py::test_usage_names_the_clients_that_read_and_show
 file = src/radar/pipeline.py
 find = if a.cves and b.cves and not set(a.cves) & set(b.cves) and _years_apart(a.cves, b.cves) >= Limits.MERGE_MAX_CVE_YEARS:
 replace = if False:
-expect = tests/test_pipeline_replay.py::test_a_report_naming_cves_years_apart_does_not_make_their_events_one
+expect = tests/test_story_rules_direct_20261208.py::test_cves_years_apart_are_two_stories_even_when_the_report_names_both
 
 [M1351 clustering: a multi-CVE entry lends the event it joins a CVE from another era]
 file = src/radar/pipeline.py
@@ -5455,8 +5455,8 @@ expect = tests/test_retitle_judge.py::test_r1_7_what_became_of_each_proposal_is_
 
 [M1420 the attacker losing funds reads as the victim's loss again (R1.4)]
 file = src/radar/signals.py
-find = if _ATTACKER_LOSS.search(span):
-replace = if False:
+find = if _ATTACKER_LOSS.search(span) or _ATTACKER_MOVES.search(span) or _FUND_FLOW.search(span):
+replace = if _ATTACKER_MOVES.search(span) or _FUND_FLOW.search(span):
 expect = tests/test_amount_sanity.py::test_the_attacker_losing_funds_is_not_the_victims_loss
 
 [M1428 a guard that skips for a missing tool passes CI again (R6.3)]
@@ -5527,8 +5527,8 @@ expect = tests/test_analyst.py::test_r1_8_a_big_event_is_briefed_from_its_record
 
 [M1440 a number is grounded inside a longer one again (R1.8)]
 file = src/radar/analyst.py
-find = (?<![\d.]){re.escape(plain)}(?![\d]|\.\d)
-replace = {re.escape(plain)}
+find = return rf"(?<!\d)(?<!\d\.){re.escape(p)}(?!\d|\.\d)"
+replace = return re.escape(p)
 expect = tests/test_analyst.py::test_r1_8_a_number_is_grounded_only_as_a_whole_number
 
 [M1441 the analyst ignores structured records when cutting (R1.8)]
@@ -5665,8 +5665,8 @@ expect = tests/test_mitigate_station.py::test_r4_5_the_waf_changelog_is_re_read_
 
 [M1463 industry statistics are stories again (R1.3)]
 file = src/radar/signals.py
-find = r"|累计损失|行业(?:累计|全年|总)?损失|自\s*20\d\d\s*年(?:以)?来|首超链上收入"
-replace = r""
+find = r"累计损失|行业(?:累计|全年|总)?损失|自\s*20\d\d\s*年(?:以)?来|首超链上收入"
+replace = r"(?!x)x"
 expect = tests/test_keys_signals.py::test_r1_3_industry_statistics_are_digests_and_incidents_are_not
 
 [M1464 exemptions are applied to stacks they do not belong to (R5.4)]
@@ -5989,7 +5989,7 @@ expect = tests/test_notify_gate.py::test_the_same_victim_or_cve_within_the_windo
 
 [M1525 the station sends without asking the gate]
 file = src/radar/notify_station.py
-find = if probs := notify.gate(m, v, site_url, recent):
+find = if probs := notify.gate(m, v, site_url, told or [], nowi):
 replace = if probs := []:
 expect = tests/test_notify_gate.py::test_a_second_event_for_the_same_victim_is_blocked_named_on_ops_and_never_retried
 
@@ -6079,8 +6079,8 @@ expect = tests/test_cluster_judge_v2.py::test_a_shared_token_word_alone_is_not_a
 
 [M1540 judge: the 48 h web3 window is not applied]
 file = src/radar/cluster_judge.py
-find = if tb - ta > w3:
-replace = if False:
+find = _near(rows, w3 if dom
+replace = _near(rows, win if dom
 expect = tests/test_cluster_judge_v2.py::test_the_lighter_pair_is_a_candidate_although_it_shares_a_key_and_has_no_similar_title
 
 [M1541 judge: the loss tolerance is 50% not 15%]
@@ -6211,7 +6211,7 @@ expect = tests/test_lighter_20261116.py::test_the_same_words_from_a_general_outl
 
 [M1562 domain: a crypto outlet's CVE story becomes web3]
 file = src/radar/pipeline.py
-find = if has_cve:     # a CVE story is a vulnerability unless it is a crypto theft (_crypto_theft)
+find = if has_cve and not _crypto_theft(text if crypto_source else text.split("\n", 1)[0]):
 replace = if False:
 expect = tests/test_mysql_p0_20261121.py::test_a_crypto_outlets_cve_story_is_a_vulnerability
 
@@ -6247,8 +6247,8 @@ expect = tests/test_loss_board_20261116.py::test_a_result_a_position_or_a_valuat
 
 [M1568 a leveraged long / short position is a Web3 incident again]
 file = src/radar/signals.py
-find = r"|\b(?:leveraged\s+)?(?:long|short)\s+positions?\b|杠杆(?:多|空)单",   # 「Machi … to fund leveraged long positions」
-replace = r"|杠杆(?:多|空)单",
+find = r"|\b(?:leveraged\s+)?(?:long|short)\s+positions?\b|杠杆(?:多|空)单"   # 「Machi … to fund leveraged long positions」
+replace = r"|杠杆(?:多|空)单"
 expect = tests/test_loss_board_20261116.py::test_a_result_a_position_or_a_valuation_is_not_a_web3_incident
 
 [M1569 a prune before the latest removal counts as pruned again]
@@ -6271,9 +6271,9 @@ expect = tests/test_notify_station.py::test_the_team_channel_hears_a_withdrawal_
 
 [M1574 a CVE list lends its CVEs to the event it attached to again]
 file = src/radar/pipeline.py
-find = return [k for k in item.keys if not (k.startswith("cve:") and (is_roundup(item) or lists_cves(item)))
-replace = return [k for k in item.keys if not (k.startswith("cve:") and (is_roundup(item)))
-expect = tests/test_bulletin_bridge_20261118.py::test_a_bulletin_listing_23_cves_does_not_merge_two_events
+find = if not (k.startswith("cve:") and (is_roundup(item) or lists_cves(item)))
+replace = if not (k.startswith("cve:") and (is_roundup(item)))
+expect = tests/test_merge_guards_20261221_amounts_cves.py::test_a_cve_list_naming_the_product_still_lends_none_of_its_cves
 
 [M1575 an exploitation rise is dated by the newest report again]
 file = src/radar/pipeline.py
@@ -6502,14 +6502,14 @@ expect = tests/test_notify_station.py::test_a_vulnerability_that_turns_out_explo
 
 [M1614 「Flaws Are Used to Hack」 is not exploitation again]
 file = src/radar/signals.py
-find = r"|(?:are|were|is|was|being|been) (?:actively )?used (?:to|in attacks to) (?:hack|attack|breach|compromise|hijack))\b"
-replace = r")\b"
+find = r"|(?:are|were|is|was|being|been) (?:actively )?used (?:to|in attacks to) (?:hack|attack|breach|compromise|hijack)"
+replace = r"|(?:are|were|is|was|being|been) (?:actively )?used (?:to|in attacks to) (?:xyzzy)"
 expect = tests/test_keys_signals.py::test_a_claim_that_names_a_cve_counts_when_the_event_has_none_and_a_claim_beyond_the_stored_text_is_believed
 
 [M1615 「not aware of any reports of exploitation … not listed in … KEV」 reads as exploited again (Tenable, 11-18)]
 file = src/radar/signals.py
-find = r"|\bnot (?:been |yet )?(?:listed|included|added)\b[^.]{0,40}\b(?:KEV|Known Exploited))"
-replace = r")"
+find = r"|\bnot (?:been |yet )?(?:listed|included|added)\b[^.]{0,40}\b(?:KEV|Known Exploited)"
+replace = r""
 expect = tests/test_exploit_negation_20261118.py::test_a_sentence_saying_no_exploitation_is_not_exploited
 
 [M1616 an FAQ heading 「Has … been exploited in the wild?」 is a claim again]
@@ -6695,8 +6695,8 @@ expect = tests/test_attack_path.py::test_the_page_adds_the_radars_own_defences_a
 
 [M1647 the attack path is rebuilt every cycle (a Sonnet call per event per run)]
 file = src/radar/handlers.py
-find = if row.get("input_hash") != attack_path.input_hash(path_in):
-replace = if True:
+find = why = attack_path.needs_rebuild(row or None, ev.item_ids, facts, now_iso)
+replace = why = "forced"
 expect = tests/test_handlers.py::test_analyze_station_only_reanalyses_changed_p0_p1
 
 [M1648 a PHP application named in the title gets no PHP group (REDCap / TYPO3 P0s had empty packs)]
@@ -6815,8 +6815,8 @@ expect = tests/test_brief_rewrite_20261119.py::test_the_facts_record_is_internal
 
 [M1668 vuln pairs similar only in vulnerability words are candidates again]
 file = src/radar/cluster_judge.py
-find = if b.domain != "web3" and not distinct_words(la) & distinct_words(lb):
-replace = if False:
+find = toks = [("e", x) for x in r[4]] + [("w", x) for x in r[10]]
+replace = toks = [("e", x) for x in r[4]] + [("w", x) for x in _TOKEN.findall(r[5])]
 expect = tests/test_cluster_judge_20261119.py::test_listings_similar_only_in_vulnerability_words_are_not_candidates
 
 [M1669 an error verdict is never judged again]
@@ -7049,13 +7049,13 @@ expect = tests/test_mysql_p0_20261121.py::test_a_web3_handles_cve_alert_is_a_vul
 
 [M1713 classify: a crypto outlet's CVE story follows the old rule]
 file = src/radar/pipeline.py
-find = return "vuln" if not _crypto_theft(text) else "web3"
-replace = return "vuln" if not signals.web3_incident(text) else "web3"
+find = if has_cve and not _crypto_theft(text if crypto_source else text.split("\n", 1)[0]):
+replace = if has_cve and not signals.web3_incident(text if crypto_source else text.split("\n", 1)[0]):
 expect = tests/test_mysql_p0_20261121.py::test_a_crypto_outlets_cve_story_is_a_vulnerability
 
 [M1714 severity: a public exploit no longer corroborates a critical flaw]
 file = src/radar/pipeline.py
-find = _reporters(items, groups) >= Limits.P0_PATH_A_REPORTERS or _fresh_exploit(items, exploitation)))
+find = _reporters(items, groups) >= Limits.P0_PATH_A_REPORTERS or _fresh_exploit(items, expl)))
 replace = _reporters(items, groups) >= Limits.P0_PATH_A_REPORTERS))
 expect = tests/test_mysql_p0_20261121.py::test_the_mysql_event_is_p0
 
@@ -7337,14 +7337,14 @@ expect = tests/test_guide_not_event_20261126.py
 
 [M1765 path C: a code-execution flaw in a cloud component stays P1]
 file = src/radar/pipeline.py
-find = or _code_exec_cloud(ev.domain, items, exploitation, _reporters(items, groups), ev.title))
-replace = or False)
+find = or _code_exec_cloud(ev.domain, items, expl, _reporters(items, groups), ev.title)
+replace = or False
 expect = tests/test_path_c_code_exec_20261126.py
 
 [M1766 path C: a single reporter is enough]
 file = src/radar/pipeline.py
-find = if ev_domain != "vuln" or exploitation not in ("poc", "reported", "confirmed") or reporters < Limits.P0_PATH_C_REPORTERS:
-replace = if ev_domain != "vuln" or exploitation not in ("poc", "reported", "confirmed"):
+find = return ev_domain == "vuln" and exploitation in ("poc", "reported", "confirmed") and reporters >= Limits.P0_PATH_C_REPORTERS
+replace = return ev_domain == "vuln" and exploitation in ("poc", "reported", "confirmed")
 expect = tests/test_path_c_code_exec_20261126.py
 
 [M1767 path C: a non-cloud product qualifies]
@@ -7595,9 +7595,9 @@ expect = tests/test_stale_on_arrival_20261202.py::test_an_archive_entry_does_not
 
 [M1809 merge: one bulletin merges stories first reported half a year apart (the 12-01 Git P0)]
 file = src/radar/pipeline.py
-find = if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS:
+find = if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS and not _names_its_cve(a, b, item_cves):
 replace = if False:
-expect = tests/test_stale_on_arrival_20261202.py::test_one_bulletin_does_not_merge_stories_first_reported_half_a_year_apart
+expect = tests/test_time_semantics_20261203.py::test_a_nameless_vulnerability_event_is_identified_by_a_report_naming_the_other_events_cve
 
 [M1810 repair: an event's job records go with its first report even when that is an unattached archive entry]
 file = scripts/recluster_web3.py
@@ -7616,3 +7616,2833 @@ file = src/radar/signals.py
 find = r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD|USD1)(?![A-Za-z0-9])"   # USD1: World Liberty's dollar coin
 replace = r"(?:USDC|USDT|DAI|FDUSD|USDe|PYUSD|BUSD)(?![A-Za-z0-9])"   # USD1: World Liberty's dollar coin
 expect = tests/test_stale_on_arrival_20261202.py::test_the_usd1_ticker_is_a_dollar_coin_not_one_dollar
+
+[M1813 repair: a kept event's respond state merged from an event the replay re-creates is not named (PHP2Shell's PRs stay on the React page)]
+file = scripts/recluster_web3.py
+find = back = [m for m in (st or {}).get("merged_from") or [] if m in new and m != eid]
+replace = back = []
+expect = tests/test_respond_return_20261203.py::test_a_kept_event_holding_a_recreated_events_state_is_named
+
+[M1814 repair: an absorbed event that stays absorbed counts as a return]
+file = scripts/recluster_web3.py
+find = back = [m for m in (st or {}).get("merged_from") or [] if m in new and m != eid]
+replace = back = [m for m in (st or {}).get("merged_from") or [] if m != eid]
+expect = tests/test_respond_return_20261203.py::test_a_kept_event_holding_a_recreated_events_state_is_named
+
+[M1815 repair: an undecided return is written anyway]
+file = scripts/recluster_web3.py
+find = return moves, [k for k in returns if k not in moves and k not in args_stay]
+replace = return moves, []
+expect = tests/test_respond_return_20261203.py::test_every_return_needs_a_decision_and_a_move_must_name_a_recreated_id
+
+[M1816 repair: --respond-to accepts a destination the state did not come from]
+file = scripts/recluster_web3.py
+find = if kept not in returns or dest not in returns[kept]:
+replace = if kept not in returns:
+expect = tests/test_respond_return_20261203.py::test_every_return_needs_a_decision_and_a_move_must_name_a_recreated_id
+
+[M1817 audit: two stories of a lone replay are not called a split]
+file = scripts/recluster_web3.py
+find = if len(big) >= 2:
+replace = if len(big) >= 3:
+expect = tests/test_respond_return_20261203.py::test_the_audit_tells_a_split_from_a_reseed
+
+[M1818 audit: a stray of 1–2 reports makes a split]
+file = scripts/recluster_web3.py
+find = big = [e for e in new.values() if len(e.item_ids) >= Limits.AUDIT_SPLIT_MIN_ITEMS]
+replace = big = list(new.values())
+expect = tests/test_respond_return_20261203.py::test_the_audit_tells_a_split_from_a_reseed
+
+[M1819 audit: a re-seeded event reads as unchanged]
+file = scripts/recluster_web3.py
+find = return "same" if was.event_id in new else "reseed"
+replace = return "same"
+expect = tests/test_respond_return_20261203.py::test_the_audit_tells_a_split_from_a_reseed
+
+[M1820 audit: the split floor is exclusive]
+file = scripts/recluster_web3.py
+find = big = [e for e in new.values() if len(e.item_ids) >= Limits.AUDIT_SPLIT_MIN_ITEMS]
+replace = big = [e for e in new.values() if len(e.item_ids) > Limits.AUDIT_SPLIT_MIN_ITEMS]
+expect = tests/test_respond_return_20261203.py::test_the_audit_tells_a_split_from_a_reseed
+
+[M1821 repair: a re-seeded repaired event loses its id (CyberConnect's Lark P0 thread told "moved to OpenJDK")]
+file = scripts/recluster_web3.py
+find = new[oid] = dataclasses.replace(new.pop(rid), event_id=oid)
+replace = continue
+expect = tests/test_respond_return_20261203.py::test_a_split_keeps_the_old_id_with_the_story_its_page_was_about
+
+[M1822 repair: the old id goes to the part holding fewer of its reports]
+file = scripts/recluster_web3.py
+find = owner = titled[0] if len(titled) == 1 else min(parts, key=lambda e: (-len(mine & set(e.item_ids)), e.first_seen))
+replace = owner = titled[0] if len(titled) == 1 else min(parts, key=lambda e: (len(mine & set(e.item_ids)), e.first_seen))
+expect = tests/test_respond_return_20261203.py::test_a_split_keeps_the_old_id_with_the_story_its_page_was_about
+
+[M1823 repair: the title is ignored — Gonka's id stays on the Abraxas story]
+file = scripts/recluster_web3.py
+find = titled = [e for e in parts if e.title == was.title]
+replace = titled = []
+expect = tests/test_respond_return_20261203.py::test_a_split_keeps_the_old_id_with_the_story_its_page_was_about
+
+[M1824 repair: another repaired event's id can be taken]
+file = scripts/recluster_web3.py
+find = and (e.event_id == oid or (e.event_id not in old and e.event_id not in taken))]
+replace = ]
+expect = tests/test_respond_return_20261203.py::test_a_split_keeps_the_old_id_with_the_story_its_page_was_about
+
+[M1825 repair: the part that held the id is dropped in a swap (a story vanishes)]
+file = scripts/recluster_web3.py
+find = new[rid] = dataclasses.replace(holder, event_id=rid)
+replace = pass
+expect = tests/test_respond_return_20261203.py::test_a_split_keeps_the_old_id_with_the_story_its_page_was_about
+
+[M1826 repair: a tie goes to the later first report]
+file = scripts/recluster_web3.py
+find = owner = titled[0] if len(titled) == 1 else min(parts, key=lambda e: (-len(mine & set(e.item_ids)), e.first_seen))
+replace = owner = titled[0] if len(titled) == 1 else max(parts, key=lambda e: (len(mine & set(e.item_ids)), e.first_seen))
+expect = tests/test_respond_return_20261203.py::test_a_split_keeps_the_old_id_with_the_story_its_page_was_about
+
+[M1827 publish: a changed event outside the listing keeps its old page (Gonka's showed Abraxas after the repair)]
+file = src/radar/publish.py
+find = pages += [e for e in window if e.event_id in wanted and e.event_id not in paged]
+replace = pass
+expect = tests/test_p0wall_pages_20261124.py::test_a_changed_event_outside_the_listing_gets_its_page_rewritten
+
+[M1828 publish: a full rebuild writes every event in the window]
+file = src/radar/publish.py
+find = pages += [e for e in window if e.event_id in wanted and e.event_id not in paged]
+replace = pages += [e for e in window if (changed is None or e.event_id in wanted) and e.event_id not in paged]
+expect = tests/test_p0wall_pages_20261124.py::test_a_changed_event_outside_the_listing_gets_its_page_rewritten
+
+[M1829 repair: queued pages replace what a deferred publish left]
+file = scripts/recluster_web3.py
+find = "ids": sorted(set(led.get("ids") or []) | set(ids)), "at": at})
+replace = "ids": sorted(set(ids)), "at": at})
+expect = tests/test_respond_return_20261203.py::test_a_repair_queues_its_pages_without_dropping_a_deferred_runs
+
+[M1830 repair: nothing is queued]
+file = scripts/recluster_web3.py
+find = "ids": sorted(set(led.get("ids") or []) | set(ids)), "at": at})
+replace = "ids": sorted(set(led.get("ids") or [])), "at": at})
+expect = tests/test_respond_return_20261203.py::test_a_repair_queues_its_pages_without_dropping_a_deferred_runs
+
+[M1831 cluster: the gap rule splits a nameless vulnerability event from the CVE a report names (Log4Shell PoCs off Log4j)]
+file = src/radar/pipeline.py
+find = if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS and not _names_its_cve(a, b, item_cves):
+replace = if fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_FIRST_GAP_DAYS:
+expect = tests/test_time_semantics_20261203.py::test_a_nameless_vulnerability_event_is_identified_by_a_report_naming_the_other_events_cve
+
+[M1833 cluster: a report naming no CVE identifies a nameless event]
+file = src/radar/pipeline.py
+find = return bool(item_cves & set(a.cves or b.cves))
+replace = return True
+expect = tests/test_time_semantics_20261203.py::test_a_nameless_vulnerability_event_is_identified_by_a_report_naming_the_other_events_cve
+
+[M1834 cluster: web3 events skip the gap rule]
+file = src/radar/pipeline.py
+find = if a.domain != "vuln" or b.domain != "vuln":
+replace = if False:
+expect = tests/test_time_semantics_20261203.py::test_a_nameless_vulnerability_event_is_identified_by_a_report_naming_the_other_events_cve
+
+[M1835 cluster: an incident record dated before the news misses its event (Unocoin split in two)]
+file = src/radar/pipeline.py
+find = return max(days, Limits.DISCLOSURE_LAG_DAYS)
+replace = return days
+expect = tests/test_time_semantics_20261203.py::test_an_incident_record_may_be_dated_before_the_news_that_names_its_victim
+
+[M1836 cluster: any record gets the disclosure lag, whoever its victim]
+file = src/radar/pipeline.py
+find = if item.entity and keys.entity_key(item.entity) in keys.entity_tokens(event.title):
+replace = if item.entity:
+expect = tests/test_time_semantics_20261203.py::test_an_incident_record_may_be_dated_before_the_news_that_names_its_victim
+
+[M1837 cluster: every report gets the disclosure lag]
+file = src/radar/pipeline.py
+find = if item.entity and keys.entity_key(item.entity) in keys.entity_tokens(event.title):
+replace = if True:
+expect = tests/test_time_semantics_20261203.py::test_an_incident_record_may_be_dated_before_the_news_that_names_its_victim
+
+[M1838 cluster: the disclosure lag has no bound]
+file = src/radar/limits.py
+find = DISCLOSURE_LAG_DAYS = 14
+replace = DISCLOSURE_LAG_DAYS = 400
+expect = tests/test_time_semantics_20261203.py::test_an_incident_record_may_be_dated_before_the_news_that_names_its_victim
+
+[M1839 publish: a full rebuild drops the queued pages (13 repaired events kept old pages, 12-03 16:58)]
+file = src/radar/publish.py
+find = wanted = (changed or set()) | (queued or set())
+replace = wanted = changed or set()
+expect = tests/test_p0wall_pages_20261124.py::test_a_full_rebuild_still_writes_the_queued_pages
+
+[M1840 publish: a full publish passes an empty ledger to the build]
+file = src/radar/handlers.py
+find = deferred=deferred, timings=timings, queued=pending)
+replace = deferred=deferred, timings=timings, queued=None if full else pending)
+expect = tests/test_publish_pending.py::test_a_full_publish_passes_the_queued_ids_to_the_build
+
+[M1841 publish: an incremental run builds a queued page's slot but writes no detail]
+file = src/radar/publish.py
+find = detail = [ev for ev in pages if changed is None or ev.event_id in wanted or set(ev.cves) & touched]
+replace = detail = [ev for ev in pages if changed is None or ev.event_id in changed or set(ev.cves) & touched]
+expect = tests/test_p0wall_pages_20261124.py::test_a_full_rebuild_still_writes_the_queued_pages
+
+[M1842 publish: a queued event outside the window keeps its old page (the 2021 WordPress / SonicWall KEV events)]
+file = src/radar/publish.py
+find = pages += [e for e in (store.get_event(i) for i in sorted((queued or set()) - inside)) if e is not None]
+replace = pass
+expect = tests/test_p0wall_pages_20261124.py::test_a_queued_event_outside_the_window_gets_its_page
+
+[M1843 keys: inflected stop words are names again (FATF joined the Unocoin theft through 「Wallets」)]
+file = src/radar/keys.py
+find = for sfx in ("s", "es", "ed", "d", "ing"))
+replace = for sfx in ())
+expect = tests/test_stop_inflections_20261204.py::test_a_title_case_plural_of_a_stop_word_is_no_name
+
+[M1844 keys: only plurals are covered]
+file = src/radar/keys.py
+find = for sfx in ("s", "es", "ed", "d", "ing"))
+replace = for sfx in ("s",))
+expect = tests/test_stop_inflections_20261204.py::test_names_survive_and_every_inflection_is_covered
+
+[M1845 keys: any word ending in s is a stop word (Paxos, Atlas lost)]
+file = src/radar/keys.py
+find = return t in stops or any(t.endswith(sfx) and len(t) - len(sfx) >= 4 and t[: -len(sfx)] in stops
+replace = return t in stops or t.endswith("s") or any(False
+expect = tests/test_stop_inflections_20261204.py::test_names_survive_and_every_inflection_is_covered
+
+[M1847 signals: stolen / leaked keys or credentials are no security event (HashiCorp's release keys stayed context)]
+file = src/radar/signals.py
+find = r"|\b(?:stolen|leaked|exposed|compromised)\s+(?:[\w.-]+\s+){0,2}(?:keys?|credentials?|tokens?|secrets?|certificates?)\b"
+replace = r"|\b(?:stolen|leaked|exposed|compromised)\s+(?:keys?|credentials?|tokens?|secrets?|certificates?)\b"
+expect = tests/test_supply_chain_20261208.py::test_the_hashicorp_report_opens_an_event
+
+[M1848 signals: "signing keys were compromised" is no security event]
+file = src/radar/signals.py
+find = r"|\b(?:signing|release|private|CI|API|access|publishing)\s+(?:keys?|credentials?|tokens?|secrets?)\s+(?:were\s+|was\s+)?(?:stolen|leaked|exposed|compromised)\b"
+replace = r"|\b(?:signing|release|private|CI|API|access|publishing)\s+(?:keys?|credentials?|tokens?|secrets?)\s+(?:stolen|leaked|exposed|compromised)\b"
+expect = tests/test_supply_chain_20261208.py::test_a_supply_chain_compromise_is_a_security_event
+
+[M1849 signals: a malicious package / extension is no security event]
+file = src/radar/signals.py
+find = r"|\bmalicious\s+(?:[\w.-]+\s+){0,2}(?:packages?|releases?|versions?|updates?|builds?|commits?|extensions?|libraries|library|dependenc(?:y|ies)|images?|binar(?:y|ies)|plugins?)\b"
+replace = r"|\bmalicious\s+(?:packages?|releases?|versions?|updates?|builds?|commits?|extensions?|libraries|library|dependenc(?:y|ies)|images?|binar(?:y|ies)|plugins?)\b"
+expect = tests/test_supply_chain_20261208.py::test_a_supply_chain_compromise_is_a_security_event
+
+[M1850 signals: hijacked / typosquatted packages are no security event]
+file = src/radar/signals.py
+find = r"|\b(?:hijack(?:ed|ing)?|typosquat\w*|account takeover)\b"
+replace = r"|\b(?:account takeover)\b"
+expect = tests/test_supply_chain_20261208.py::test_a_supply_chain_compromise_is_a_security_event
+
+[M1851 signals: Chinese supply-chain words (投毒 / 密钥被盗) are no security event]
+file = src/radar/signals.py
+find = r"|漏洞|勒索|泄露|攻击|在野|被黑|入侵|投毒|失陷|劫持|恶意(?:包|版本|更新|插件|代码)|(?:密钥|凭证|凭据|令牌)(?:被盗|遭窃)",
+replace = r"|漏洞|勒索|泄露|攻击|在野|被黑|入侵",
+expect = tests/test_supply_chain_20261208.py::test_a_supply_chain_compromise_is_a_security_event
+
+[M1852 signals: any "compromise" is a security event]
+file = src/radar/signals.py
+find = r"|\b(?:stolen|leaked|exposed|compromised)\s+(?:[\w.-]+\s+){0,2}(?:keys?|credentials?|tokens?|secrets?|certificates?)\b"
+replace = r"|\bcompromis\w*|\b(?:stolen|leaked|exposed)\s+(?:[\w.-]+\s+){0,2}(?:keys?|credentials?|tokens?|secrets?|certificates?)\b"
+expect = tests/test_supply_chain_20261208.py::test_ordinary_release_and_key_management_news_is_not
+
+[M1853 signals: a buyer's guide that names threats opens an event]
+file = src/radar/signals.py
+find = r"|\bbuyer[’']?s\b.*\bguide\b|\bis launching\b|\b(?:open|public) preview\b|\bnow (?:generally )?available\b"
+replace = r"|\bis launching\b|\b(?:open|public) preview\b|\bnow (?:generally )?available\b"
+expect = tests/test_supply_chain_20261208.py::test_a_buyers_guide_or_a_product_launch_opens_no_event
+
+[M1854 signals: a product launch that names threats opens an event]
+file = src/radar/signals.py
+find = r"|\bbuyer[’']?s\b.*\bguide\b|\bis launching\b|\b(?:open|public) preview\b|\bnow (?:generally )?available\b"
+replace = r"|\bbuyer[’']?s\b.*\bguide\b"
+expect = tests/test_supply_chain_20261208.py::test_a_buyers_guide_or_a_product_launch_opens_no_event
+
+[M1855 notify: a late P0 does not say why it is pushed now]
+file = src/radar/notify.py
+find = when.append(f"⏫ {v['why_now']}")
+replace = pass
+expect = tests/test_why_now_20261208.py::test_a_prompt_p0_has_no_line_and_the_notice_shows_it_when_late
+
+[M1856 notify: every P0 carries the why-now line, prompt or not]
+file = src/radar/notify.py
+find = if not (fs and ba) or (ba - fs).total_seconds() < Limits.NOTIFY_LATE_P0_HOURS * 3600:
+replace = if not (fs and ba):
+expect = tests/test_why_now_20261208.py::test_a_prompt_p0_has_no_line_and_the_notice_shows_it_when_late
+
+[M1857 notify: any change in the timeline counts as the reason, however old]
+file = src/radar/notify.py
+find = near = [t for t in timeline if lo <= (t.get("at") or "") <= hi]
+replace = near = list(timeline)
+expect = tests/test_why_now_20261208.py::test_hours_two_reasons_and_a_default
+
+[M1858 notify: a public PoC is not named as the reason]
+file = src/radar/notify.py
+find = _WHY = (("exploitation_change", "poc", "新出现公开 PoC"), ("exploitation_change", "reported", "出现在野利用报道"),
+replace = _WHY = (("exploitation_change", "reported", "出现在野利用报道"),
+expect = tests/test_why_now_20261208.py::test_a_p0_days_after_its_first_report_says_what_changed
+
+[M1859 notify: the station does not pass the why-now line]
+file = src/radar/notify_station.py
+find = v["why_now"] = notify.why_now(e.timeline, e.first_seen, v.get("p0_path"), e.domain)
+replace = v["why_now"] = None
+expect = tests/test_why_now_20261208.py::test_the_station_view_carries_why_now
+
+[M1860 notify: the reason is looked for at the evidence's time, not the radar's (the first version: 65 / 65 live late pushes read "新增独立报道")]
+file = src/radar/notify.py
+find = fs, ba = timeutil.parse(first_seen), timeutil.parse(p0[-1].get("at") if p0 else None)
+replace = fs, ba = timeutil.parse(first_seen), timeutil.parse(p0[0].get("at") if p0 else None)
+expect = tests/test_why_now_20261208.py::test_the_live_shape_reads_the_reason_at_the_radars_time
+
+[M1861 severity: an old CVE's late PoC alone makes a P0 again (Algernon 24 days)]
+file = src/radar/pipeline.py
+find = if ev.severity == "P0" and exploitation == "poc" and _late_poc_only(items, ev.first_seen) and sev("none") != "P0":
+replace = if False:
+expect = tests/test_late_poc_20261208.py::test_a_poc_more_than_a_week_late_stops_at_p1
+
+[M1862 severity: a P0 reached without the PoC is capped too]
+file = src/radar/pipeline.py
+find = if ev.severity == "P0" and exploitation == "poc" and _late_poc_only(items, ev.first_seen) and sev("none") != "P0":
+replace = if ev.severity == "P0" and _late_poc_only(items, ev.first_seen):
+expect = tests/test_late_poc_20261208.py::test_reported_exploitation_is_still_p0_however_late
+
+[M1863 severity: the late-PoC window counts from the wrong side (a PoC inside the week caps)]
+file = src/radar/pipeline.py
+find = return bool(fs and pocs) and all(t and (t - fs).days > Limits.P0_LATE_POC_DAYS for t in pocs)
+replace = return bool(fs and pocs) and all(t and (t - fs).days >= 0 for t in pocs)
+expect = tests/test_late_poc_20261208.py::test_a_poc_within_the_week_still_makes_it_p0
+
+[M1864 severity: one late PoC caps even when another came in time]
+file = src/radar/pipeline.py
+find = return bool(fs and pocs) and all(t and (t - fs).days > Limits.P0_LATE_POC_DAYS for t in pocs)
+replace = return bool(fs and pocs) and any(t and (t - fs).days > Limits.P0_LATE_POC_DAYS for t in pocs)
+expect = tests/test_late_poc_20261208.py::test_the_late_poc_rule_reads_every_poc
+
+[M1865 severity: the week is six days]
+file = src/radar/limits.py
+find = P0_LATE_POC_DAYS = 7
+replace = P0_LATE_POC_DAYS = 6
+expect = tests/test_late_poc_20261208.py::test_a_poc_within_the_week_still_makes_it_p0
+
+[M1866 normalize: a feed's section label decides the domain again (HashiCorp became a vuln event, apart from the incident)]
+file = src/radar/pipeline.py
+find = domain = _classify(base, _SECTION.sub("", blob), bool(cve_list), source.parser != "twitterapi" and org in CRYPTO_MEDIA_ORGS)
+replace = domain = _classify(base, blob, bool(cve_list), source.parser != "twitterapi" and org in CRYPTO_MEDIA_ORGS)
+expect = tests/test_supply_chain_20261208.py::test_the_hashicorp_report_opens_an_event
+
+[M1867 signals: the attacker as subject ("attackers are actively exploiting") is not exploited]
+file = src/radar/signals.py
+find = r"\s+(?:are\s+|have\s+(?:been\s+)?|were\s+|now\s+)?(?:actively\s+)?exploit(?:s|ed|ing)?"
+replace = r"\s+(?:actively\s+)?exploited in the wild"
+expect = tests/test_exploited_subject_20261208.py::test_the_attacker_as_subject_is_exploited
+
+[M1868 signals: "can / could exploit" reads as exploited]
+file = src/radar/signals.py
+find = r"\s+(?:are\s+|have\s+(?:been\s+)?|were\s+|now\s+)?(?:actively\s+)?exploit(?:s|ed|ing)?"
+replace = r"\s+(?:\w+\s+)?(?:actively\s+)?exploit(?:s|ed|ing)?"
+expect = tests/test_exploited_subject_20261208.py::test_a_possibility_or_a_denial_is_not
+
+[M1869 notify: a P0 made by a rule change claims a new report (the v1.6.6 deploy's 11 catch-ups)]
+file = src/radar/notify.py
+find = return f"首报 {age}后升为 P0：" + ("新增独立报道" if fresh else "判定规则更新后重判")
+replace = return f"首报 {age}后升为 P0：" + "新增独立报道"
+expect = tests/test_why_now_20261208.py::test_hours_two_reasons_and_a_default
+
+[M1870 pipeline V16: a CVE-less vuln report joins a CVE event through one shared word naming another product (vCenter → TeamCity XSS)]
+file = src/radar/pipeline.py
+find = or not _other_product(next(iter(words.get(e) or {""})), item.title, c.title)}
+replace = or True}
+expect = tests/test_cve_less_name_join_20261208.py::test_one_shared_vendor_word_does_not_glue_a_cve_less_report_to_a_cve_event
+
+[M1871 pipeline V16: the product check applied to no domain]
+file = src/radar/pipeline.py
+find = if item.domain == "vuln" and not item_cves:
+replace = if item.domain == "nope" and not item_cves:
+expect = tests/test_cve_less_name_join_20261208.py::test_one_shared_vendor_word_does_not_glue_a_cve_less_report_to_a_cve_event
+
+[M1879 pipeline V16: a Title Case word counts as a product name (「AirPlay Pairing」 ≠ 「AirPlay Rate」)]
+file = src/radar/pipeline.py
+find = return nxt.lower() if nxt.lower() not in _NOT_PRODUCT and any(c.isupper() for c in nxt[1:]) else None
+replace = return nxt.lower() if nxt.lower() not in _NOT_PRODUCT and any(c.isupper() for c in nxt) else None
+expect = tests/test_cve_less_name_join_20261208.py::test_another_product_of_the_vendor_is_read_from_the_word_after_the_shared_name
+
+[M1880 pipeline V16: the same product named twice counts as another]
+file = src/radar/pipeline.py
+find = return bool(a and b and a != b)
+replace = return bool(a and b)
+expect = tests/test_cve_less_name_join_20261208.py::test_another_product_of_the_vendor_is_read_from_the_word_after_the_shared_name
+
+[M1881 pipeline V16: a vulnerability word (RCE) after the name counts as a product]
+file = src/radar/pipeline.py
+find = return nxt.lower() if nxt.lower() not in _NOT_PRODUCT and any(c.isupper() for c in nxt[1:]) else None
+replace = return nxt.lower() if any(c.isupper() for c in nxt[1:]) else None
+expect = tests/test_cve_less_name_join_20261208.py::test_another_product_of_the_vendor_is_read_from_the_word_after_the_shared_name
+
+[M1872 signals: a tampered release needs no action — 「malicious update protection」 reads as exploited]
+file = src/radar/signals.py
+find = r"|drop(?:s|ped)?|deliver(?:s|ed)?|install(?:s|ed)?))\b"
+replace = r"|drop(?:s|ped)?|deliver(?:s|ed)?|install(?:s|ed)?)?)\b"
+expect = tests/test_tampered_release_20261208.py::test_a_package_a_key_theft_or_a_feature_is_not
+
+[M1873 signals: a shipped tampered release is not exploitation]
+file = src/radar/signals.py
+find = r"(?:published|pushed|released|uploaded|distributed|shipped|found|discovered|spotted|detected|leak(?:s|ed)?|steal(?:s)?|stole"
+replace = r"(?:zzqq|stole"
+expect = tests/test_tampered_release_20261208.py::test_a_tampered_release_shipped_is_exploitation
+
+[M1874 signals: 「no compromised builds were distributed」 is not a denial]
+file = src/radar/signals.py
+find = r"|\bno (?:malicious|backdoored|compromised|tampered|trojani[sz]ed)\b[^.]{0,40}\b(?:versions?|releases?|updates?|builds?)\b)"
+replace = r")"
+expect = tests/test_tampered_release_20261208.py::test_a_denial_of_a_tampered_release_is_a_no
+
+[M1875 signals: 投毒版本 is not exploitation]
+file = src/radar/signals.py
+find = r"|投毒版本|恶意版本(?:已|被)?(?:发布|推送)|被植入后门的(?:版本|更新)"
+replace = r"|zzqq"
+expect = tests/test_tampered_release_20261208.py::test_a_tampered_release_shipped_is_exploitation
+
+[M1876 signals: a vendor's periodic report or product intro opens an event]
+file = src/radar/signals.py
+find = r"|^\s*(?:the )?state of\b|\bthreat intelligence report\s*$|\b(?:in|for) Q[1-4] 20\d\d\s*$|^\s*introducing\b"
+replace = r"|zzqq"
+expect = tests/test_vendor_periodic_20261208.py::test_a_periodic_report_product_intro_or_podcast_is_context
+
+[M1877 signals: 「state of」 anywhere is a report — 「attack on state of Ohio」 becomes context]
+file = src/radar/signals.py
+find = r"|^\s*(?:the )?state of\b|\bthreat intelligence report\s*$|\b(?:in|for) Q[1-4] 20\d\d\s*$|^\s*introducing\b"
+replace = r"|\bstate of\b|\bthreat intelligence report\b|\b(?:in|for) Q[1-4] 20\d\d\b|^\s*introducing\b"
+expect = tests/test_vendor_periodic_20261208.py::test_a_title_naming_an_attack_is_not
+
+[M1878 signals: a podcast opens an event]
+file = src/radar/signals.py
+find = r"|\bpodcast\b"
+replace = r"|zzqq"
+expect = tests/test_vendor_periodic_20261208.py::test_a_periodic_report_product_intro_or_podcast_is_context
+[M1882 signals: 「how hackers exploit」 (a webinar) or 「PowerShell-for-Hackers exploit」 (a repository) is exploitation]
+file = src/radar/signals.py
+find = r"|(?<!how )(?<![-/])(?:hackers?|attackers?|threat actors?|adversar(?:y|ies)|cyber ?criminals?|ransomware (?:gangs?|groups?|operators?))"
+replace = r"|(?:hackers?|attackers?|threat actors?|adversar(?:y|ies)|cyber ?criminals?|ransomware (?:gangs?|groups?|operators?))"
+expect = tests/test_exploited_subject_20261208.py::test_a_technique_or_a_repository_name_is_no_exploitation
+
+[M1883 pipeline: a two-CVE PoC merges events first reported months apart (vCenter zero-day into the August KEV, 12-05)]
+file = src/radar/pipeline.py
+find = if a.cves and b.cves and fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_CHAIN_GAP_DAYS:
+replace = if a.cves and b.cves and fa and fb and abs((fa - fb).days) > 9999:
+expect = tests/test_story_rules_direct_20261208.py::test_cve_events_first_reported_three_months_apart_are_two_stories
+
+[M1884 limits: the chain gap shorter than a vendor's later chain advisory (35 days, PAN-OS)]
+file = src/radar/limits.py
+find = MERGE_MAX_CHAIN_GAP_DAYS = 60
+replace = MERGE_MAX_CHAIN_GAP_DAYS = 20
+expect = tests/test_bulletin_bridge_20261118.py::test_an_exploitation_rise_is_dated_by_its_evidence_not_by_the_newest_report
+
+[M1885 pipeline: a shared CVE exempts two events from the chain gap (a lent -59309 re-merged vCenter, 12-07)]
+file = src/radar/pipeline.py
+find = if a.cves and b.cves and fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_CHAIN_GAP_DAYS:
+replace = if a.cves and b.cves and not set(a.cves) & set(b.cves) and fa and fb and abs((fa - fb).days) > Limits.MERGE_MAX_CHAIN_GAP_DAYS:
+expect = tests/test_stale_on_arrival_20261202.py::test_the_time_gap_rule_is_about_the_first_reports
+
+[M1887 signals: a month's Web3 loss tally is a story again (GoPlus 「11 月 Web3 安全损失」 in the French-bank event, 12-08)]
+file = src/radar/signals.py
+find = r"|(?:\d{1,2}|[一二三四五六七八九十]+)\s*月(?:份)?\s*(?:Web3|加密(?:行业|货币)?|区块链|DeFi)\s*(?:安全)?\s*(?:事件)?\s*损失"
+replace = r""
+expect = tests/test_monthly_tally_20261208.py::test_a_month_tally_of_web3_losses_is_a_digest
+
+[M1889 collect: a feed whose guid changes every fetch keeps it as identity (CrowdStrike: 2,657 reports of 32 posts, 12-08)]
+file = src/radar/collect.py
+find = if not source.guid_is_identity:
+replace = if False:
+expect = tests/test_unstable_guid_20261208.py::test_a_feed_whose_guid_changes_every_fetch_hands_an_unchanged_post_over_once
+
+[M1890 registry: CrowdStrike's guid is its identity again]
+file = src/radar/registry.py
+find = UNSTABLE_GUID_FEEDS = frozenset({"crowdstrike"})
+replace = UNSTABLE_GUID_FEEDS = frozenset()
+expect = tests/test_unstable_guid_20261208.py::test_its_post_is_one_report_whatever_guid_it_came_with
+
+[M1891 signals: a compliance playbook is a report of an event again (Tenable's BOD 26-04 playbook joined PHP2Shell and Java4Shell)]
+file = src/radar/signals.py
+find = r"|\b(?:compliance|response|remediation|patching|patch) playbook\b",
+replace = r"",
+expect = tests/test_monthly_tally_20261208.py::test_a_compliance_playbook_is_advice
+
+[M1892 moves: an event keeps its copies (CrowdStrike: 451 copies of 3 posts in 3 events, 12-08)]
+file = src/radar/moves.py
+find = out[it.item_id] = seen[k]
+replace = pass
+expect = tests/test_drop_copies_20261208.py::test_an_events_copies_leave_it_and_the_earliest_report_stays
+
+[M1893 moves: a source whose entries share one page is deduplicated by that page]
+file = src/radar/moves.py
+find = if not it.canonical_url or src is None or not src.url_is_identity:
+replace = if not it.canonical_url or src is None:
+expect = tests/test_drop_copies_20261208.py::test_a_source_whose_entries_share_one_page_has_no_copies
+
+[M1894 renormalize: the write checks once instead of waiting for a gap (12-08: every --apply-signals run was refused)]
+file = scripts/renormalize.py
+find = while is_running():
+replace = if is_running():
+expect = tests/test_renormalize_wait_gap_20261208.py::test_a_gap_that_opens_within_the_budget_is_taken
+
+[M1895 renormalize: the wait ignores its budget]
+file = scripts/renormalize.py
+find = if clock() >= end:
+replace = if False:
+expect = tests/test_renormalize_wait_gap_20261208.py::test_a_cycle_running_for_the_whole_budget_refuses
+
+[M1896 cluster: any report naming a CVE of each of two events proves a chain (12-08: 「cve-poc」 merged Java4Shell into an OpenJDK event)]
+file = src/radar/pipeline.py
+find = if keys.cves(item.title or ""):
+replace = if True:
+expect = tests/test_lent_cve_20261208.py::test_an_anonymous_repo_listing_two_cves_names_no_flaw
+
+[M1897 cluster: a chain's title need not name a flaw either event holds]
+file = src/radar/pipeline.py
+find = return bool(keys.entity_tokens(item.title or "") & held)
+replace = return True
+expect = tests/test_lent_cve_20261208.py::test_a_repo_naming_no_flaw_does_not_merge_two_vulnerabilities
+
+[M1898 cluster: the event a multi-CVE advisory lent a CVE ranks like its owner (12-08: Cisco's Java4Shell advisory merged Java4Shell into Brotli)]
+file = src/radar/pipeline.py
+find = bool(item_cves) and not item_cves & core_of(e),
+replace = False,
+expect = tests/test_lent_cve_20261208.py::test_a_cve_lent_by_an_advisory_neither_wins_the_report_nor_merges_its_owner
+
+[M1899 cluster: a CVE only one event owns proves two events one story]
+file = src/radar/pipeline.py
+find = return bool(shared) and not (shared & core_of(a) and shared & core_of(b))
+replace = return False
+expect = tests/test_lent_cve_20261208.py::test_a_cve_lent_by_an_advisory_neither_wins_the_report_nor_merges_its_owner
+
+[M1900 cluster: recompute does not record which CVEs the event's reports name alone]
+file = src/radar/pipeline.py
+find = ev.core_cves = sorted(_core_cves(items) & set(ev.cves))
+replace = ev.core_cves = []
+expect = tests/test_lent_cve_20261208.py::test_recompute_records_the_cves_a_report_names_alone
+
+[M1901 cluster: an event stored before core_cves owns none of its CVEs]
+file = src/radar/pipeline.py
+find = return set(c.core_cves or c.cves) if c else set()
+replace = return set(c.core_cves) if c else set()
+expect = tests/test_lent_cve_20261208.py::test_an_event_stored_before_core_cves_counts_every_cve_as_its_own
+
+[M1902 fetch: the delta log is fetched under the global cap (12-08: every gap backfill since 11-11 failed too_large)]
+file = src/radar/collect.py
+find = max_bytes=Limits.CVE_DELTALOG_MAX_BYTES).body,
+replace = ).body,
+expect = tests/test_cve_list.py::test_the_delta_log_is_fetched_with_its_own_cap
+
+[M1903 fetch: a gzip body ignores the caller's cap]
+file = src/radar/fetch.py
+find = raw = _gunzip(raw, r.status, url, max_bytes)
+replace = raw = _gunzip(raw, r.status, url)
+expect = tests/test_collect_guards.py::test_a_large_cap_lets_a_large_gzip_body_through
+
+[M1904 parsers: the delta log keeps deltas from before the missed window]
+file = src/radar/parsers/__init__.py
+find = if since and (delta.get("fetchTime") or "") <= since:
+replace = if False:
+expect = tests/test_cve_list.py::test_the_delta_log_is_read_delta_by_delta_and_only_the_missed_window_is_kept
+
+[M1905 parsers: a delta log cut inside its list parses as complete]
+file = src/radar/parsers/__init__.py
+find = raise ValueError("deltaLog.json ends inside its list")
+replace = return
+expect = tests/test_cve_list.py::test_the_delta_log_is_read_delta_by_delta_and_only_the_missed_window_is_kept
+
+[M1906 registry: entries that are fragments of one page keep a shared url: key (objective_see, 12-08)]
+file = src/radar/registry.py
+find = ident = row[0] not in URL_NOT_IDENTITY_FEEDS
+replace = ident = True
+expect = tests/test_source_fixes_20261208.py::test_fragment_feeds_carry_no_url_identity
+
+[M1907 registry: gcp_bulletins' shared bulletin index is a url: identity]
+file = src/radar/registry.py
+find = "https://docs.cloud.google.com/feeds/google-cloud-security-bulletins.xml", 60, url_is_identity=False),
+replace = "https://docs.cloud.google.com/feeds/google-cloud-security-bulletins.xml", 60),
+expect = tests/test_source_fixes_20261208.py::test_fragment_feeds_carry_no_url_identity
+
+[M1908 parsers: an AEM node name stays the title (aws_bulletins, 「jcr:content」)]
+file = src/radar/parsers/__init__.py
+find = if title == "jcr:content":
+replace = if False:
+expect = tests/test_source_fixes_20261208.py::test_an_aem_node_name_gives_way_to_the_links_slug
+
+[M1909 registry: anquanke's zoneless pubDate is read as UTC]
+file = src/radar/registry.py
+find = Source("anquanke", "安全客", "T2", "anquanke", None, "feed_cst",
+replace = Source("anquanke", "安全客", "T2", "anquanke", None, "feed",
+expect = tests/test_source_fixes_20261208.py::test_anquanke_reads_beijing_time
+
+[M1910 normalize: an exploit catalog's entry naming no CVE opens an event (12-08: 1,461 sploitus listings, 117 P1)]
+file = src/radar/pipeline.py
+find = if eventful and not cve_list and source.source_id in EXPLOIT_CATALOGS:
+replace = if False:
+expect = tests/test_exploit_catalog_listing_20261208.py::test_a_catalog_listing_without_a_cve_is_context
+
+[M1911 cluster: a context report finds its own site's context reports (beincrypto 「related articles」, 326 reports)]
+file = src/radar/pipeline.py
+find = if item.eventful or urlsplit(u).hostname != own_host:
+replace = if True:
+expect = tests/test_lookup_links_20261208.py::test_a_context_report_does_not_find_another_context_report_of_its_own_site
+
+[M1912 cluster: a homepage is a lookup link]
+file = src/radar/pipeline.py
+find = if parts.path in ("", "/") and not parts.query:
+replace = if False:
+expect = tests/test_lookup_links_20261208.py::test_no_report_looks_up_through_a_homepage
+
+[M1913 cluster: an eventful follow-up no longer finds its own site's context report]
+file = src/radar/pipeline.py
+find = if item.eventful or urlsplit(u).hostname != own_host:
+replace = if urlsplit(u).hostname != own_host:
+expect = tests/test_lookup_links_20261208.py::test_an_eventful_follow_up_finds_its_own_sites_context_report
+
+[M1914 cluster: a relay from another site no longer finds the context report it copies]
+file = src/radar/pipeline.py
+find = if item.eventful or urlsplit(u).hostname != own_host:
+replace = if item.eventful:
+expect = tests/test_lookup_links_20261208.py::test_a_relay_from_another_site_still_finds_the_context_report_it_copies
+
+[M1915 cluster: an eventful report's own page takes the context suffix]
+file = src/radar/pipeline.py
+find = return [k + _CTX if k == own and not item.eventful else k for k in item.keys
+replace = return [k + _CTX if k == own else k for k in item.keys
+expect = tests/test_lookup_links_20261208.py::test_an_eventful_reports_page_is_found_from_its_own_site
+
+
+[M1916 signals: 「aren't on the KEV list」 reads as exploited (12-08: the Veeam event P1 confirmed)]
+file = src/radar/signals.py
+find = r"|\b(?:are|is|were|was)(?:n[’']t| not)\b[^.;,]{0,30}\b(?:on|in)\b[^.;,]{0,30}\b(?:KEV|Known Exploited)"
+replace = r"|\bQQQ_NEVER\b"
+expect = tests/test_kev_negation_20261208.py::test_not_on_the_kev_list_is_not_a_claim_of_exploitation
+
+[M1917 signals: the KEV denial reaches across a clause]
+file = src/radar/signals.py
+find = r"|\b(?:are|is|were|was)(?:n[’']t| not)\b[^.;,]{0,30}\b(?:on|in)\b[^.;,]{0,30}\b(?:KEV|Known Exploited)"
+replace = r"|\b(?:are|is|were|was)(?:n[’']t| not)\b[^.]{0,60}\b(?:on|in)\b[^.]{0,60}\b(?:KEV|Known Exploited)"
+expect = tests/test_kev_negation_20261208.py::test_a_denial_in_another_clause_does_not_cancel_a_kev_addition
+
+[M1918 signals: a report denying its figure is a loss report (amount_kind)]
+file = src/radar/signals.py
+find = if _NOT_A_LOSS.search(t):
+replace = if False:
+expect = tests/test_amount_not_a_loss_20261208.py::test_a_report_whose_headline_denies_the_figure_is_not_a_loss_report
+
+[M1919 signals: a denied or released figure is the loss (_stretch_kind; 12-08: OKX $2.0B, Liquid $1.9B, both P1)]
+file = src/radar/signals.py
+find = if _NOT_A_LOSS.search(span):
+replace = if False:
+expect = tests/test_amount_not_a_loss_20261208.py::test_a_denied_or_released_figure_is_not_the_loss
+
+[M1920 signals: 「seize」 is not a freeze word (12-08: ~30 DOJ seizures read as losses)]
+file = src/radar/signals.py
+find = |seiz\w*|forfeit\w*|
+replace = |seiz(?:ed|ure)|
+expect = tests/test_amount_not_a_loss_20261208.py::test_a_seizure_is_a_freeze_not_a_loss
+
+[M1921 signals: an IPO / a raise / revenue is a loss figure (12-08: WHI $752M P1)]
+file = src/radar/signals.py
+find = r"|(?<![A-Za-z])IPO(?![A-Za-z])|收入|融下|募得|募集|筹集|raises"
+replace = r"|QQQ_NEVER"
+expect = tests/test_amount_not_a_loss_20261208.py::test_an_offering_a_raise_or_revenue_is_not_the_loss
+
+[M1922 signals: 「denies」 / 「rumours」 void a stated loss]
+file = src/radar/signals.py
+find = |false (?:claims?|reports?)|unfr[eo]\w*)\b",
+replace = |false (?:claims?|reports?)|unfr[eo]\w*|denies|rumou?rs?)\b",
+expect = tests/test_amount_not_a_loss_20261208.py::test_a_stated_loss_stays_a_loss
+
+[M1923 title: an exploit catalog's listing titles an event that holds a report naming its CVE (12-08: 17 P0/P1)]
+file = src/radar/pipeline.py
+find = if best.source_id in EXPLOIT_CATALOGS:
+replace = if False:
+expect = tests/test_title_not_a_listing_20261208.py::test_a_listing_does_not_title_an_event_that_holds_a_description
+
+[M1925 title: any other report replaces the listing (12-08 replay: a Go-library post, a kernel ALAS)]
+file = src/radar/pipeline.py
+find = and {f"CVE-{y}-{n}" for y, n in keys.CVE_RE.findall(i.title or "")} & cves]
+replace = ]
+expect = tests/test_title_not_a_listing_20261208.py::test_a_report_not_naming_the_cve_does_not_replace_the_listing
+
+[M1924 signals: 「court refuses to seize」 is a seizure (12-08 recompute: a $75K loss went to None)]
+file = src/radar/signals.py
+find = _NEGATED = re.compile(r"(?:未扣除|不含|未计入|不包括|扣除前|before|excluding|not including|refus\w* to|declin\w* to"
+replace = _NEGATED = re.compile(r"(?:未扣除|不含|未计入|不包括|扣除前|before|excluding|not including|QQQ_NEVER"
+expect = tests/test_amount_not_a_loss_20261208.py::test_a_refused_seizure_is_no_freeze
+
+[M1926 registry: alerting firms are name keys (12-08: tok:blockaid in 10 web3 events, Endurance Bridge glued 3 thefts)]
+file = src/radar/registry.py
+find = out |= {h.org for h in HANDLES.values() if len(h.org) >= 4 and not h.org.startswith("x:")} | ALERTING_FIRMS
+replace = out |= {h.org for h in HANDLES.values() if len(h.org) >= 4 and not h.org.startswith("x:")}
+expect = tests/test_alerting_firm_tokens_20261208.py::test_an_alerting_firm_quoted_in_a_report_is_not_a_name_key
+
+[M1927 registry: an X account's org is a name key]
+file = src/radar/registry.py
+find = out |= {h.org for h in HANDLES.values() if len(h.org) >= 4 and not h.org.startswith("x:")} | ALERTING_FIRMS
+replace = out |= ALERTING_FIRMS
+expect = tests/test_alerting_firm_tokens_20261208.py::test_an_x_account_org_is_not_a_name_key
+
+[M1928 keys: a 1–3-letter stem strips to a stop word (12-08: 「aes」 → 「a」)]
+file = src/radar/keys.py
+find = return t in stops or any(t.endswith(sfx) and len(t) - len(sfx) >= 4 and t[: -len(sfx)] in stops
+replace = return t in stops or any(t.endswith(sfx) and t[: -len(sfx)] in stops
+expect = tests/test_stop_short_stems_20261208.py::test_a_short_word_is_not_an_inflected_stop_word
+
+[M1929 normalize: web3 free-text keys from the whole body, not the kept text (12-08: rapid7 vCenter 181 tok: keys)]
+file = src/radar/pipeline.py
+find = reg += web3_text_keys(raw.title, f"{raw.title}\n{raw.text[:Limits.ITEM_TEXT_MAX]}")
+replace = reg += web3_text_keys(raw.title, blob)
+expect = tests/test_web3_keys_from_kept_text_20261208.py::test_a_name_past_the_kept_text_is_no_key
+
+[M1930 classify: a general outlet's CVE story with one crypto word is web3 (12-08: rapid7 vCenter, 「Token」 at char 1,112)]
+file = src/radar/pipeline.py
+find = if has_cve and not _crypto_theft(text if crypto_source else text.split("\n", 1)[0]):
+replace = if has_cve and not _crypto_theft(text):
+expect = tests/test_cve_story_is_vuln_20261208.py::test_a_general_outlets_cve_analysis_with_a_crypto_word_is_a_vulnerability
+
+[M1931 classify: a crypto outlet's CVE theft story is judged on its headline only]
+file = src/radar/pipeline.py
+find = if has_cve and not _crypto_theft(text if crypto_source else text.split("\n", 1)[0]):
+replace = if has_cve and not _crypto_theft(text.split("\n", 1)[0]):
+expect = tests/test_cve_story_is_vuln_20261208.py::test_a_crypto_outlets_cve_theft_with_the_theft_in_its_body_stays_web3
+
+[M1933 cluster_judge: candidates() tokenises both titles for every pair (12-08: 15.4 M calls, ~4 min of every full Analyze)]
+file = src/radar/cluster_judge.py
+find = _, ia, a, ka, ea, la, ca, xa, na, sa, _ = rows[k]
+replace = _, ia, a, ka, ea, la, ca, xa, na, sa, _ = (*rows[k][:10], distinct_words(rows[k][5]))
+expect = tests/test_candidates_words_once_20261208.py::test_distinct_words_is_computed_once_per_event
+
+[M1934 mitigate: each event's response is one GetItem (12-08: 15,997 serial reads, 48/51 runs timed out)]
+file = src/radar/mitigate_station.py
+find = store.get_responses([ev.event_id for ev in window if ev.event_id in read])
+replace = pass
+expect = tests/test_mitigate_batched_reads_20261208.py::test_mitigate_reads_do_not_grow_with_the_window
+
+[M1935 mitigate: each event's reports are one BatchGetItem (12-08: 25,317 reports read event by event)]
+file = src/radar/mitigate_station.py
+find = store.get_items([i for ev in window if ev.event_id in read for i in ev.item_ids])
+replace = pass
+expect = tests/test_mitigate_batched_reads_20261208.py::test_mitigate_reads_do_not_grow_with_the_window
+
+[M1936 handlers: only Publish has a timeout watchdog (12-08: Mitigate timed out 48/51 runs with nothing logged)]
+file = src/radar/handlers.py
+find = stop = _timeout_watchdog(station, left, {}) if station != "publish" else (lambda: None)
+replace = stop = (lambda: None)
+expect = tests/test_handlers.py::test_every_timed_station_logs_its_stack_before_the_lambda_deadline
+
+[M1937 analyze: each P0/P1 event's reports are one BatchGetItem (12-08: ~2,170 serial reads, the first ~30 s of a run)]
+file = src/radar/handlers.py
+find = store.get_items([i for e in store.events_updated_since(since) if e.severity in ("P0", "P1") for i in e.item_ids])
+replace = pass
+expect = tests/test_analyze_batched_reads_20261208.py::test_analyze_reads_do_not_grow_with_the_window
+
+[M1938 analyze: each P0/P1 vuln event's attack-path row is one GetItem (12-08: ~2,000 serial reads)]
+file = src/radar/handlers.py
+find = _store.get_source_states([attack_path.key(e.event_id) for e in _store.events_updated_since(since)
+replace = ([attack_path.key(e.event_id) for e in _store.events_updated_since(since)
+expect = tests/test_analyze_batched_reads_20261208.py::test_analyze_reads_do_not_grow_with_the_window
+
+[M1939 infra: the Mitigate station has no Errors alarm (12-08: up to 78 timeouts a day for five days, nothing fired)]
+file = infra/stack.py
+find = ("Respond", respond_fn), ("Notify", notify_fn), ("Mitigate", mitigate_fn)):
+replace = ("Respond", respond_fn), ("Notify", notify_fn)):
+expect = tests/test_alert.py::test_every_single_writer_station_has_an_errors_alarm
+
+[M1940 infra: MitigateFn back to 512 MB (12-08: peak 420 MB, 18 % headroom)]
+file = infra/stack.py
+find = mitigate_fn = fn("MitigateFn", "mitigate_events", 300, memory=1024, reserved_concurrent_executions=1)
+replace = mitigate_fn = fn("MitigateFn", "mitigate_events", 300, memory=512, reserved_concurrent_executions=1)
+expect = tests/test_alert.py::test_the_mitigate_station_has_memory_headroom_for_its_window
+
+[M1941 ci: GitHub python job back to a depth-1 checkout (the floor test then cannot find the R11 commit)]
+file = .github/workflows/ci.yml
+find =         with: { fetch-depth: 0 }
+replace =         with: { fetch-depth: 1 }
+expect = tests/test_deploy_guard.py::test_github_ci_checks_out_full_history_for_the_floor_test
+
+[M1942 copies: the published-time window closed (a copy 2 minutes later joins its event again)]
+file = src/radar/limits.py
+find =     COPY_PUBLISHED_WINDOW_S = 300
+replace =     COPY_PUBLISHED_WINDOW_S = -1
+expect = tests/test_reissued_id_copies_20261209.py::test_a_google_news_copy_with_a_new_id_stays_out_of_the_event
+
+[M1943 copies: attach no longer asks copy_of]
+file = src/radar/pipeline.py
+find =             and (orig := copy_of(item, store.get_items(before.item_ids)))):
+replace =             and (orig := None)):
+expect = tests/test_reissued_id_copies_20261209.py::test_a_google_news_copy_with_a_new_id_stays_out_of_the_event
+
+[M1944 copies: Telegram no longer counted as a reissued-id source]
+file = src/radar/pipeline.py
+find =     return src.parser == "telegram" or "news.google.com" in src.url
+replace =     return "news.google.com" in src.url
+expect = tests/test_reissued_id_copies_20261209.py::test_telegram_sources_reissue_ids
+
+[M1945 copies: every source reissues ids (sploitus PoCs with one title would be dropped)]
+file = src/radar/pipeline.py
+find =     return src.parser == "telegram" or "news.google.com" in src.url
+replace =     return True
+expect = tests/test_reissued_id_copies_20261209.py::test_sploitus_listings_with_one_title_are_not_copies
+
+[M1946 copies: the text no longer compared (same title, other story = copy)]
+file = src/radar/pipeline.py
+find =                 or _copy_text(h.title) != t or _copy_text(h.text) != x):
+replace =                 or _copy_text(h.title) != t):
+expect = tests/test_reissued_id_copies_20261209.py::test_same_title_with_a_different_text_is_not_a_copy
+
+[M1947 copies: drop_copies no longer finds reissued-id copies]
+file = src/radar/moves.py
+find =         if orig := pipeline.copy_of(it, kept):
+replace =         if orig := None:
+expect = tests/test_reissued_id_copies_20261209.py::test_drop_copies_takes_the_stored_google_news_copies_out
+
+[M1948 recluster: --leave-context no longer leaves unattached context reports out]
+file = scripts/recluster_web3.py
+find =         if leave_context and (ctx := [i for i in orphans if not by_id[i].eventful]):
+replace =         if False and (ctx := [i for i in orphans if not by_id[i].eventful]):
+expect = tests/test_leave_context_20261209.py::test_leave_context_keeps_an_unattached_context_report_out_and_still_adopts_an_eventful_one
+
+[M1950 level: W1 off (DeFiLlama + one more T2 back to V1)]
+file = src/radar/pipeline.py
+find =         if n_t12 >= 2 and "defillama_hacks" in sources:
+replace =         if False:
+expect = tests/test_w1_defillama_t2_20261209.py::test_defillama_and_one_more_t2_are_corroboration
+
+[M1951 severity: path D no longer asked]
+file = src/radar/pipeline.py
+find =                          or _registered_critical(ev.domain, items, _second_party_reporters(items, groups), ev.title))
+replace =                          or False)
+expect = tests/test_path_d_registered_critical_20261209.py::test_path_d_reaches_the_event_severity
+
+[M1952 path D: the CVE record's CVSS no longer read]
+file = src/radar/pipeline.py
+find =     if not (_critical(ev_domain, items) or any((i.extra.get("cvss") or 0) >= Limits.P0_PATH_D_CVSS for i in records)):
+replace =     if not (_critical(ev_domain, items) or any((i.extra.get("cvss") or 0) >= 99 for i in records)):
+expect = tests/test_path_d_registered_critical_20261209.py::test_a_registered_product_cve_record_of_cvss_9_and_one_reporter_is_path_d
+
+[M1953 path D: an unregistered product counts too]
+file = src/radar/pipeline.py
+find =     return p0class.place(title, ents).group != "other"
+replace =     return p0class.place(title, ents).group != "nothing"
+expect = tests/test_path_d_registered_critical_20261209.py::test_each_condition_is_needed
+
+[M1954 path D: no CVE record needed]
+file = src/radar/pipeline.py
+find =     records = [i for i in items if i.source_id == "cve_list"]
+replace =     records = [i for i in items if i.source_id == "cve_list" or True]
+expect = tests/test_path_d_registered_critical_20261209.py::test_each_condition_is_needed
+
+[M1955 path D: a vendor advisory counts as the second party again (Patch Tuesday → P0s)]
+file = src/radar/pipeline.py
+find =     keep = [(i, g) for i, g in zip(items, groups, strict=True) if i.source_id not in ADVISORY_SOURCES]
+replace =     keep = [(i, g) for i, g in zip(items, groups, strict=True) if True]
+expect = tests/test_path_d_registered_critical_20261209.py::test_a_vendor_advisory_is_not_the_second_party
+
+[M1956 recheck: one batched read per event again]
+file = src/radar/recheck.py
+find =     store.get_items([i for e in evs for i in e.item_ids])
+replace =     pass
+expect = tests/test_recheck_batched_reads_20261209.py::test_recheck_reads_do_not_grow_with_the_events
+
+[M1957 candidates: vuln / incident visit every neighbour in the window again (27.8 M visits live)]
+file = src/radar/cluster_judge.py
+find =         for j, k in _near(rows, w3 if dom == "web3" else win, indexed=dom != "web3"):
+replace =         for j, k in _near(rows, w3 if dom == "web3" else win, indexed=False):
+expect = tests/test_candidates_indexed_20261209.py::test_unrelated_vuln_events_in_one_hour_are_not_visited_pairwise
+
+[M1958 candidates: the indexed sweep drops a neighbour exactly at the window edge]
+file = src/radar/cluster_judge.py
+find =                 while s < len(p) and r[0] - rows[p[s]][0] > win:
+replace =                 while s < len(p) and r[0] - rows[p[s]][0] >= win:
+expect = tests/test_candidates_indexed_20261209.py::test_a_shared_entity_exactly_at_the_window_edge_is_still_a_candidate
+
+
+[M1960 Analyze back on 512 MB (~0.3 vCPU): its CPU steps ~3.5× slower]
+file = infra/stack.py
+find =         analyze_fn = fn("AnalyzeFn", "analyze_events", 600, memory=1769, reserved_concurrent_executions=1)
+replace =         analyze_fn = fn("AnalyzeFn", "analyze_events", 600, memory=512, reserved_concurrent_executions=1)
+expect = tests/test_alert.py::test_the_analyze_station_has_a_full_vcpu
+
+[M1968 models: a typo in the model id falls back to the default instead of stopping]
+file = src/radar/llm.py
+find = if not _MODEL_ID.fullmatch(v):
+replace = if False:
+expect = tests/test_model_config_20261209.py::test_a_typo_stops_instead_of_falling_back
+
+[M1969 models: both tiers on one model count only one tier's cap]
+file = src/radar/llm.py
+find = return sum(caps) or Limits.BEDROCK_CALLS_PER_DAY_BRIEF
+replace = return (caps[0] if caps else 0) or Limits.BEDROCK_CALLS_PER_DAY_BRIEF
+expect = tests/test_model_config_20261209.py::test_the_daily_cap_follows_the_tiers_using_the_model
+
+[M1970 models: a chosen non-Claude model gets no IAM grant]
+file = infra/model_arns.py
+find = out.append(f"arn:aws:bedrock:*::foundation-model/{base}")
+replace = pass
+expect = tests/test_model_config_20261209.py::test_iam_allows_exactly_the_chosen_models_outside_the_claude_wildcard
+
+[M1971 models: the synth accepts a typo]
+file = infra/model_arns.py
+find = bad = [m for m in ids if m and not MODEL_ID.fullmatch(m)]
+replace = bad = []
+expect = tests/test_model_config_20261209.py::test_a_typo_stops_the_synth_with_the_same_pattern_as_the_runtime
+
+[M1972 models: the stack drops the deployer's choice]
+file = infra/stack.py
+find = env.update({k: v for k, v in models.items() if v})
+replace = env.update({})
+expect = tests/test_model_config_20261209.py::test_the_stack_passes_the_context_to_every_function
+
+[M1973 retitle: the output budget falls back to 600]
+file = src/radar/retitle_judge.py
+find = MAX_TOKENS = 3000
+replace = MAX_TOKENS = 600
+expect = tests/test_model_config_20261209.py::test_the_retitle_judge_has_room_for_its_answer
+
+[M1974 sections: a card section written as one object vanishes again]
+file = src/radar/analyst.py
+find = return [v]
+replace = return []
+expect = tests/test_section_shape_20261210.py::test_one_object_is_one_sentence_on_the_card
+
+[M1975 sections: the attack path's steps ignore a single object]
+file = src/radar/attack_path.py
+find = for s in analyst.items_of(raw.get(k))] for k in STEPS}
+replace = for s in (raw.get(k) or []) if isinstance(s, dict)] for k in STEPS}
+expect = tests/test_section_shape_20261210.py::test_one_object_is_one_step_and_one_defence
+
+[M1976 sections: one defence object is dropped]
+file = src/radar/attack_path.py
+find = for d in [ds] if isinstance(ds, dict) else ds
+replace = for d in [] if isinstance(ds, dict) else ds
+expect = tests/test_section_shape_20261210.py::test_one_object_is_one_step_and_one_defence
+
+[M1977 sections: the digest ignores a single object]
+file = src/radar/digest.py
+find = for s in analyst.items_of(raw.get(k))] for k in SECTIONS}
+replace = for s in (raw.get(k) or []) if isinstance(s, dict)] for k in SECTIONS}
+expect = tests/test_section_shape_20261210.py::test_one_object_is_one_digest_line
+
+[M1978 parse: no repair of inner quotes]
+file = src/radar/analyst.py
+find = for blob in (m.group(0), _escape_inner_quotes(m.group(0))):
+replace = for blob in (m.group(0),):
+expect = tests/test_parse_inner_quotes_20261211.py::test_inner_ascii_quotes_are_repaired
+
+[M1979 parse: the repair crosses into the next key]
+file = src/radar/analyst.py
+find = (?:,\s*"[a-z_]+"\s*:|\}))', re.DOTALL)
+replace = (?:,\s*"cite"|\}))', re.DOTALL)
+expect = tests/test_parse_inner_quotes_20261211.py::test_repair_does_not_cross_into_the_next_key
+
+[M1980 facts: the prompt omits the facts]
+file = src/radar/analyst.py
+find = f"Output JSON only, shape: {schema}\n\n" + facts_block(facts, domain) + coverage_for(model) + "EVIDENCE:\n"
+replace = f"Output JSON only, shape: {schema}\n\n" + coverage_for(model) + "EVIDENCE:\n"
+expect = tests/test_facts_in_prompt_20261211.py::test_analyze_sends_the_facts
+
+[M1981 facts: web3 read as a vulnerability]
+file = src/radar/analyst.py
+find = meaning = FACT_MEANING.get(domain, FACT_MEANING["vuln"])
+replace = meaning = FACT_MEANING["vuln"]
+expect = tests/test_facts_in_prompt_20261211.py::test_web3_meaning_and_amount
+
+[M1982 facts: the station does not pass them]
+file = src/radar/handlers.py
+find = analyst.analyze(ev_in, timeutil.iso(now), facts=facts, domain=ev.domain)
+replace = analyst.analyze(ev_in, timeutil.iso(now))
+expect = tests/test_facts_in_prompt_20261211.py::test_station_passes_facts_and_domain
+
+[M1983 continuum: environments without an issue budget]
+file = src/radar/continuum_aws.py
+find = "issueBudget": {"maxIssuesPerScan": Limits.CONTINUUM_ISSUE_BUDGET}}
+replace = }
+expect = tests/test_channels.py::test_every_environment_gets_the_issue_budget
+
+[M1984 continuum: drift ignores the budget]
+file = src/radar/continuum_aws.py
+find = or (cur.get("issueBudget") or {}).get("maxIssuesPerScan") != want["issueBudget"]["maxIssuesPerScan"])
+replace = )
+expect = tests/test_channels.py::test_every_environment_gets_the_issue_budget
+
+[M1985 continuum: the budget 0 removes the cap]
+file = src/radar/limits.py
+find = CONTINUUM_ISSUE_BUDGET = 1
+replace = CONTINUUM_ISSUE_BUDGET = 0
+expect = tests/test_channels.py::test_every_environment_gets_the_issue_budget
+
+[M1994 model_check: a failed call counts as ok (the deploy gate would pass a model that cannot answer)]
+file = src/radar/llm.py
+find = ok = r.status == "ok" and answered
+replace = ok = answered or r.status == "error"
+expect = tests/test_model_check_20261214.py::test_a_refused_model_fails_with_bedrocks_own_error
+
+[M1995 model_check: any answer counts (a model that replies prose passes)]
+file = src/radar/llm.py
+find = answered = bool(m) and json.loads(m.group(0)).get("ok") is True
+replace = answered = True
+expect = tests/test_model_check_20261214.py::test_an_answer_that_is_not_the_json_is_not_ok
+
+[M1996 analyze station: model_check falls through to the full analyze run]
+file = src/radar/handlers.py
+find = if event.get("op") == "model_check":
+replace = if event.get("op") == "model_check_off":
+expect = tests/test_model_check_20261214.py::test_the_analyze_station_routes_model_check_without_touching_the_store
+
+[M1997 coverage: the GPT paragraph is dropped again (GPT cards back to half the content, 0–40)]
+file = src/radar/analyst.py
+find = return COVERAGE if model.startswith("openai.") or ".openai." in model else ""
+replace = return ""
+expect = tests/test_coverage_prompt_20261214.py::test_openai_models_get_the_coverage_paragraph_before_the_evidence
+
+[M1998 coverage: every model gets it (Claude's prompt changes under ~1,200 live cards)]
+file = src/radar/analyst.py
+find = return COVERAGE if model.startswith("openai.") or ".openai." in model else ""
+replace = return COVERAGE
+expect = tests/test_coverage_prompt_20261214.py::test_claude_and_unmeasured_families_get_the_prompt_unchanged
+
+[M1999 coverage: the station does not pass its model to the prompt]
+file = src/radar/analyst.py
+find = render_prompt(evidence, facts, domain, model), model, MAX_TOKENS)
+replace = render_prompt(evidence, facts, domain), model, MAX_TOKENS)
+expect = tests/test_coverage_prompt_20261214.py::test_the_station_passes_its_model_to_the_prompt
+
+[M2000 profiles: a given tier no longer overrides the profile]
+file = infra/model_arns.py
+find = return brief or pb, fast or pf
+replace = return pb or brief, pf or fast
+expect = tests/test_model_profiles_20261214.py::test_a_profile_sets_both_tiers_and_a_given_tier_overrides_it
+
+[M2001 profiles: a typo in the profile name deploys the default silently]
+file = infra/model_arns.py
+find = if profile and profile not in PROFILES:
+replace = if False:
+expect = tests/test_model_profiles_20261214.py::test_an_unknown_profile_stops_the_synth_naming_the_real_ones
+
+[M2002 profiles: gpt-kimi judges with GPT again (the measured best non-Claude judge is Kimi K2.5)]
+file = infra/model_arns.py
+find = "gpt-kimi": ("global.openai.gpt-6.2-sol", "moonshotai.kimi-k2.5"),
+replace = "gpt-kimi": ("global.openai.gpt-6.2-sol", "global.openai.gpt-6.2-sol"),
+expect = tests/test_model_profiles_20261214.py::test_a_profile_sets_both_tiers_and_a_given_tier_overrides_it
+
+[M2005 R12.1: the window query stops asking for its consumed capacity (the biggest read goes unmetered)]
+file = src/radar/dynamo.py
+find =                             "ReturnConsumedCapacity": "TOTAL"}
+replace =                             }
+expect = tests/test_read_metering_20261214.py::test_each_read_kind_adds_its_consumed_units
+
+[M2006 R12.1: a run keeps the previous run's read units (a warm container would report two rounds as one)]
+file = src/radar/dynamo.py
+find =         self.rcu: dict[str, float] = {}
+replace =         self.rcu: dict[str, float] = getattr(self, "rcu", {})
+expect = tests/test_read_metering_20261214.py::test_each_read_kind_adds_its_consumed_units
+
+[M2007 R12.1: Collect logs the container's running total instead of this invocation's units]
+file = src/radar/handlers.py
+find =             before = dict(getattr(_store, "rcu", {}) or {})
+replace =             before = {}
+expect = tests/test_read_metering_20261214.py::test_plan_and_collect_log_only_this_invocations_units
+
+[M2008 R12.1: a BatchGetItem's consumed units are dropped (it answers with a list, not a dict)]
+file = src/radar/dynamo.py
+find = units = sum(c.get("CapacityUnits", 0) for c in (cc if isinstance(cc, list) else [cc] if cc else []))
+replace = units = cc.get("CapacityUnits", 0) if isinstance(cc, dict) else 0
+expect = tests/test_read_metering_20261214.py::test_each_read_kind_adds_its_consumed_units
+
+[M2009 R12.3: an ok path rebuilds on every new report again (the hash rule, 737 rebuilds in 12 days)]
+file = src/radar/handlers.py
+find = why = attack_path.needs_rebuild(row or None, ev.item_ids, facts, now_iso)
+replace = why = attack_path.needs_rebuild(row or None, ev.item_ids, facts, now_iso) or ("evidence" if row.get("status") == "ok" else None)
+expect = tests/test_attack_path_rebuild_20261214.py::test_the_station_keeps_an_ok_path_without_reading_reports
+
+[M2010 R12.3: a path that cites a report no longer in the event is kept (it would show an unresolvable citation)]
+file = src/radar/attack_path.py
+find =     if not cited(row) <= set(item_ids):
+replace =     if False:
+expect = tests/test_attack_path_rebuild_20261214.py::test_a_cited_report_that_left_rebuilds
+
+[M2011 R12.3: a moved CVE list waits for ever (the cooldown never ends)]
+file = src/radar/attack_path.py
+find = if old.get(k) != facts.get(k) and analyst._hours(str(row.get("generated_at") or ""), now_iso) >= cooldown_h:
+replace = if old.get(k) != facts.get(k) and analyst._hours(str(row.get("generated_at") or ""), now_iso) >= cooldown_h * 1000:
+expect = tests/test_attack_path_rebuild_20261214.py::test_a_moved_fact_rebuilds
+
+[M2012 R12.3: an incomplete path is retried every round (checked_at ignored)]
+file = src/radar/attack_path.py
+find =         last = max(str(row.get("generated_at") or ""), str(row.get("checked_at") or ""))
+replace =         last = str(row.get("generated_at") or "")
+expect = tests/test_attack_path_rebuild_20261214.py::test_new_failed_and_incomplete
+
+[M2013 R12.3: a kept path still reads its event's reports (the read the rule exists to skip)]
+file = src/radar/handlers.py
+find = why = attack_path.needs_rebuild(row or None, ev.item_ids, facts, now_iso)
+replace = why = attack_path.needs_rebuild(row or None, ev.item_ids, facts, now_iso); _evidence(ev)
+expect = tests/test_attack_path_rebuild_20261214.py::test_the_station_keeps_an_ok_path_without_reading_reports
+
+[M2014 R12.3: a built path is stored without its facts (every one would look legacy and never see a fact move)]
+file = src/radar/handlers.py
+find =         row = {**attack_path.build(path_in, timeutil.iso(now)), "facts": facts}
+replace =         row = attack_path.build(path_in, timeutil.iso(now))
+expect = tests/test_attack_path_rebuild_20261214.py::test_the_station_rebuilds_a_moved_fact_and_stores_the_facts
+
+[M2015 R12.2: a delta run ignores the changed list (a new report's domains would wait for the hourly pass)]
+file = src/radar/mitigate_station.py
+find = focus = win_ids if why else set(changed or []) & win_ids
+replace = focus = win_ids if why else set()
+expect = tests/test_mitigate_delta_20261214.py::test_a_delta_run_ends_where_a_full_run_over_the_same_store_ends
+
+[M2016 R12.2: a delta run drops the events whose response has targets (their WAF plans vanish between full passes)]
+file = src/radar/mitigate_station.py
+find = read = win_ids if why else focus | (set(led.get("resp_targets") or []) & win_ids)
+replace = read = win_ids if why else focus
+expect = tests/test_mitigate_delta_20261214.py::test_a_response_that_gains_targets_is_seen_through_the_changed_list
+
+[M2017 R12.2: an unchanged event loses the domains it had]
+file = src/radar/mitigate_station.py
+find = if ev.event_id in focus else ((before.get(ev.event_id) or {}).get("dns") or {}).get("domains") or [])
+replace = if ev.event_id in focus else [])
+expect = tests/test_mitigate_delta_20261214.py::test_an_unchanged_event_keeps_the_domains_it_had
+
+[M2018 R12.2: a delta run reads every event's reports anyway (no saving)]
+file = src/radar/mitigate_station.py
+find = store.get_items([i for ev in window if ev.event_id in read for i in ev.item_ids])
+replace = store.get_items([i for ev in window for i in ev.item_ids])
+expect = tests/test_mitigate_delta_20261214.py::test_a_delta_run_reads_only_the_changed_events_and_the_targeted_ones
+
+[M2019 R12.2: rule packs are rebuilt for every event on a delta run]
+file = src/radar/mitigate_station.py
+find = pk_err, None if pack_why else focus)
+replace = pk_err, None)
+expect = tests/test_mitigate_delta_20261214.py::test_a_delta_run_reads_only_the_changed_events_and_the_targeted_ones
+
+[M2020 R12.2: no hourly full pass (a template or finding no event carries would never be picked up)]
+file = src/radar/mitigate_station.py
+find = return "hourly"
+replace = return None
+expect = tests/test_mitigate_delta_20261214.py::test_why_a_run_looks_at_every_event
+
+[M2021 R12.2: every delta run resets the full-pass clock (the hourly pass never comes)]
+file = src/radar/mitigate_station.py
+find = "full_at": nowi if why else prev_pass.get("full_at")
+replace = "full_at": nowi
+expect = tests/test_mitigate_delta_20261214.py::test_the_hourly_full_pass_keeps_its_clock_between_delta_runs
+
+[M2022 R12.2: a moved WAF changelog does not make the run full]
+file = src/radar/mitigate_station.py
+find = json.dumps(led["catalog"].get("rows"), sort_keys=True) != rows_before)
+replace = False)
+expect = tests/test_mitigate_delta_20261214.py::test_a_moved_waf_changelog_makes_the_run_full
+
+[M2023 R12.2: moved group labels rebuild no rule pack]
+file = src/radar/mitigate_station.py
+find = pack_why = why or ("labels" if labels_fp != (led.get("pass") or {}).get("labels") else None)
+replace = pack_why = why
+expect = tests/test_mitigate_delta_20261214.py::test_moved_group_labels_rebuild_every_rule_pack
+
+[M2024 R12.2: a changed list cut at the cap is trusted as complete]
+file = src/radar/handlers.py
+find = full = bool(event.get("full")) or len(ch) >= MAX_CHANGED_IDS or "respond_error" in event
+replace = full = bool(event.get("full")) or "respond_error" in event
+expect = tests/test_mitigate_delta_20261214.py::test_the_handler_asks_for_every_event_when_the_list_may_be_incomplete
+
+[M2025 R12.2: a Respond that died partway is trusted (responses it wrote are not in the list)]
+file = src/radar/handlers.py
+find = full = bool(event.get("full")) or len(ch) >= MAX_CHANGED_IDS or "respond_error" in event
+replace = full = bool(event.get("full")) or len(ch) >= MAX_CHANGED_IDS
+expect = tests/test_mitigate_delta_20261214.py::test_the_handler_asks_for_every_event_when_the_list_may_be_incomplete
+
+[M2026 R12.2: reports are read strongly consistent again (twice the price)]
+file = src/radar/dynamo.py
+find = got = self._batch([(f"ITEM#{x}", "META") for x in missing], consistent=False)
+replace = got = self._batch([(f"ITEM#{x}", "META") for x in missing])
+expect = tests/test_mitigate_delta_20261214.py::test_reports_are_read_eventually_consistent_and_the_absent_ones_again_strongly
+
+[M2027 R12.2: a report written a second ago and not yet visible is dropped (no strong re-read)]
+file = src/radar/dynamo.py
+find = got.update(self._batch([(f"ITEM#{x}", "META") for x in absent]))
+replace = pass
+expect = tests/test_mitigate_delta_20261214.py::test_reports_are_read_eventually_consistent_and_the_absent_ones_again_strongly
+
+[M2028 R12.2: a labels rebuild on a delta run reads each event's reports one call at a time (the 12-08 timeout shape)]
+file = src/radar/mitigate_station.py
+find = store.get_items([i for ev in evs for i in ev.item_ids])
+replace = pass
+expect = tests/test_mitigate_batched_reads_20261208.py::test_mitigate_reads_do_not_grow_with_the_window
+
+[M2029 R12.2: a delta run drops the rule-pack errors of the last full pass (shows 0 errors between full passes)]
+file = src/radar/mitigate_station.py
+find = if x["what"] not in fresh and not any(eid in x["what"] for eid in focus)]
+replace = if False]
+expect = tests/test_mitigate_delta_20261214.py::test_a_rule_pack_error_of_the_last_full_pass_is_carried_not_dropped
+
+[M2030 rule pack: a query argument name over AWS's 30-character limit is sent (CheckCapacity rejects the whole pack)]
+file = src/radar/wafmatch.py
+find = if arg is not None and len(arg) > Limits.WAF_QUERY_ARG_NAME_MAX:
+replace = if False:
+expect = tests/test_waf_query_arg_name_20261214.py::test_a_query_argument_name_over_the_aws_limit_is_refused
+
+[M2044 model trial: thin cards pass]
+file = scripts/model_trial.py
+find = if (w["grounded_share"] or 0) < Limits.TRIAL_SENTENCES_GROUNDED_MIN:
+replace = if False:
+expect = tests/test_model_trial_20261215.py::test_thin_cards_miss_the_bar
+
+[M2045 model trial: cards are written past a tier that does not answer]
+file = scripts/model_trial.py
+find = if not missed:
+replace = if True:
+expect = tests/test_model_trial_20261215.py::test_a_tier_that_does_not_answer_stops_the_trial
+
+[M2047 model trial: every "same" counts as right (a judge merging different incidents passes)]
+file = scripts/model_trial.py
+find = tp = sum(r["truth"] == "same" for r in said)
+replace = tp = len(said)
+expect = tests/test_model_trial_20261215.py::test_a_judge_that_merges_different_incidents_misses_the_bar
+
+[M2048 model trial: failed judge calls are ignored]
+file = scripts/model_trial.py
+find = if j.get("errors"):
+replace = if False:
+expect = tests/test_model_trial_20261215.py::test_failed_judge_calls_miss_the_bar
+
+[M2049 model trial: the sample's public pairs are not used (judging never measured there)]
+file = scripts/model_trial.py
+find = elif PAIRS.exists():      # the public sample: the hand-labelled pairs it ships
+replace = elif False:
+expect = tests/test_model_trial_20261215.py::test_the_sample_writes_on_its_fixtures_and_judges_its_public_pairs
+
+[M2050 model trial: a judge that never says same passes]
+file = scripts/model_trial.py
+find = if j["same_precision"] is None or j["same_precision"] < Limits.TRIAL_SAME_PRECISION_MIN:
+replace = if j["same_precision"] is not None and j["same_precision"] < Limits.TRIAL_SAME_PRECISION_MIN:
+expect = tests/test_model_trial_20261215.py::test_a_judge_that_never_says_same_misses_the_bar
+
+[M2051 the attacker moving the coins reads as the loss again (v1.6.69)]
+file = src/radar/signals.py
+find = if _ATTACKER_LOSS.search(t) or _ATTACKER_MOVES.search(t) or _FUND_FLOW.search(t):
+replace = if _ATTACKER_LOSS.search(t) or _FUND_FLOW.search(t):
+expect = tests/test_binance_follow_up_20261216.py::test_the_attacker_moving_the_coins_is_not_the_loss
+
+[M2052 an attacker-moves span reads as the loss again (v1.6.69)]
+file = src/radar/signals.py
+find = if _ATTACKER_LOSS.search(span) or _ATTACKER_MOVES.search(span) or _FUND_FLOW.search(span):
+replace = if _ATTACKER_LOSS.search(span) or _FUND_FLOW.search(span):
+expect = tests/test_binance_follow_up_20261216.py::test_the_attacker_moving_the_coins_is_not_the_loss
+
+[M2053 the part of a frozen figure reads as a loss again (v1.6.69)]
+file = src/radar/signals.py
+find = if n and _PART_OF.match(c) and amount_kind(clauses[n - 1]) == "frozen":
+replace = if False:
+expect = tests/test_binance_follow_up_20261216.py::test_the_part_of_a_frozen_figure_is_frozen
+
+[M2054 an attacker-moves follow-up past the window opens a new event again (v1.6.69)]
+file = src/radar/pipeline.py
+find = or _follow_up_later(ev, item, k))):
+replace = or False)):
+expect = tests/test_binance_follow_up_20261216.py::test_an_attacker_moves_headline_past_the_window_joins_the_theft_it_names
+
+[M2055 any victim named in an attacker-moves headline takes it (v1.6.69)]
+file = src/radar/pipeline.py
+find = if not re.search(rf"(?:{'|'.join(surfaces)})
+replace = if not re.search(rf"|(?:{'|'.join(surfaces)})
+expect = tests/test_binance_follow_up_20261216.py::test_another_victims_name_in_an_attacker_moves_headline_does_not_take_it
+
+[M2056 a year's loss tally is a story again (v1.6.69)]
+file = src/radar/signals.py
+find = r"|20\d\d\s*年\s*(?:度\s*)?(?:Web3|加密|区块链|DeFi)[^，。,；]{0,14}?(?:损失|被盗(?:金额|总额)?)"
+replace = r""
+expect = tests/test_binance_follow_up_20261216.py::test_a_years_loss_tally_is_a_digest_of_its_own_kind
+
+[M2057 every outlet's copy of a loss tally is its own event (v1.6.69)]
+file = src/radar/signals.py
+find = if _LOSS_TALLY.search(title or ""):
+replace = if False:
+expect = tests/test_binance_follow_up_20261216.py::test_a_years_loss_tally_is_a_digest_of_its_own_kind
+
+[M2058 an ETF outflow is an incident again (v1.6.69)]
+file = src/radar/signals.py
+find = r"|" + _FUND_FLOW_PAT,
+replace = r"",
+expect = tests/test_binance_follow_up_20261216.py::test_an_etf_outflow_is_not_an_incident
+
+[M2059 a sale in Chinese (出售) reads as a loss again (v1.6.69)]
+file = src/radar/signals.py
+find = r"|出售"
+replace = r""
+expect = tests/test_binance_follow_up_20261216.py::test_a_sale_in_chinese_is_context
+
+[M2060 a figure only a body states replaces a headline's again (v1.6.70)]
+file = src/radar/pipeline.py
+find = trusted = [p for p in trusted if id(p) not in body_only] or trusted
+replace = trusted = trusted
+expect = tests/test_binance_follow_up_20261216.py::test_a_figure_only_a_body_states_does_not_replace_a_headlines
+
+[M2061 an ETF outflow's figure reads as a loss again (v1.6.70)]
+file = src/radar/signals.py
+find = if _ATTACKER_LOSS.search(t) or _ATTACKER_MOVES.search(t) or _FUND_FLOW.search(t):
+replace = if _ATTACKER_LOSS.search(t) or _ATTACKER_MOVES.search(t):
+expect = tests/test_web3_incident_20261221.py::test_a_fund_outflow_without_a_loss_word_is_still_context
+
+[M2062 an ETF outflow span reads as a loss again (v1.6.70)]
+file = src/radar/signals.py
+find = if _ATTACKER_LOSS.search(span) or _ATTACKER_MOVES.search(span) or _FUND_FLOW.search(span):
+replace = if _ATTACKER_LOSS.search(span) or _ATTACKER_MOVES.search(span):
+expect = tests/test_web3_incident_20261221.py::test_a_fund_outflow_without_a_loss_word_is_still_context
+
+[M2063 a large event row is written uncompressed again (v1.6.70)]
+file = src/radar/dynamo.py
+find = if len(d.encode()) <= Limits.EVENT_ROW_ZIP_BYTES:
+replace = if True:
+expect = tests/test_event_row_zip_20261216.py::test_a_large_event_row_is_compressed_and_reads_back_whole
+
+[M2064 a compressed row is read as plain JSON again (v1.6.70)]
+file = src/radar/dynamo.py
+find = if "dz" in row:
+replace = if False:
+expect = tests/test_event_row_zip_20261216.py::test_a_large_event_row_is_compressed_and_reads_back_whole
+
+[M2065 region: an ambient AWS_REGION outside Lambda decides the radar's Region again (v1.6.72)]
+file = src/radar/region.py
+find = if env.get("AWS_LAMBDA_FUNCTION_NAME") and env.get("AWS_REGION"):
+replace = if env.get("AWS_REGION"):
+expect = tests/test_region_20261217.py::test_an_ambient_aws_region_is_not_the_radars_region
+
+[M2066 region: RADAR_REGION is ignored (always the default)]
+file = src/radar/region.py
+find = if env.get(ENV):
+replace = if False:
+expect = tests/test_region_20261217.py::test_the_default_is_tokyo_and_the_setting_wins
+
+[M2067 region: a value that is not a Region name is used as it is]
+file = src/radar/region.py
+find = if not NAME.fullmatch(value):
+replace = if False:
+expect = tests/test_region_20261217.py::test_a_value_that_is_not_a_region_name_stops_with_the_four_elements
+
+[M2068 region: a trailing newline passes (match instead of fullmatch)]
+file = src/radar/region.py
+find = if not NAME.fullmatch(value):
+replace = if not re.match(NAME.pattern + "$", value):
+expect = tests/test_region_20261217.py::test_a_value_that_is_not_a_region_name_stops_with_the_four_elements
+
+[M2069 region: a new shell forgets where the stage was deployed]
+file = src/radar/region.py
+find = return _deployed(env.get("STAGE", "")) or DEFAULT
+replace = return DEFAULT
+expect = tests/test_region_20261217.py::test_a_new_shell_reaches_the_region_the_stage_was_deployed_to
+
+[M2070 region: Bedrock is called in Tokyo whatever the radar's Region]
+file = src/radar/llm.py
+find = _client = boto3.client("bedrock-runtime", region_name=region.name())
+replace = _client = boto3.client("bedrock-runtime", region_name="ap-northeast-1")
+expect = tests/test_region_20261217.py::test_bedrock_is_called_in_the_radars_region
+
+[M2071 region: the main stack goes to Tokyo whatever was chosen]
+file = infra/app.py
+find = RadarStack(app, f"SecurityRadar{suffix}", stage=stage, env=cdk.Environment(region=home))]
+replace = RadarStack(app, f"SecurityRadar{suffix}", stage=stage, env=cdk.Environment(region="ap-northeast-1"))]
+expect = tests/test_region_20261217.py::test_only_the_definition_writes_the_default_region_in_code
+
+[M2072 region: a script names Tokyo again instead of asking]
+file = scripts/recompute_check.py
+find = boto3.Session(region_name=region.name())
+replace = boto3.Session(region_name="ap-northeast-1")
+expect = tests/test_region_20261217.py::test_only_the_definition_writes_the_default_region_in_code
+
+[M2073 region: a shell script names Tokyo again]
+file = scripts/set-notify.sh
+find = aws secretsmanager put-secret-value --region "$RADAR_REGION"
+replace = aws secretsmanager put-secret-value --region ap-northeast-1
+expect = tests/test_secret_scripts.py::test_set_notify_puts_the_push_credentials_in_the_secret_but_never_in_argv
+
+[M2074 region: lib.sh keeps an ambient AWS_REGION]
+file = scripts/lib.sh
+find = export RADAR_REGION AWS_REGION=$RADAR_REGION AWS_DEFAULT_REGION=$RADAR_REGION
+replace = export RADAR_REGION
+expect = tests/test_region_20261217.py::test_lib_sh_replaces_an_ambient_region_with_the_radars
+
+[M2075 region check: a Region without AWS Security Agent passes]
+file = scripts/region_check.py
+find = if got == "absent":
+replace = if False:
+expect = tests/test_region_20261217.py::test_hong_kong_is_refused_by_name_before_anything_is_deployed
+
+[M2076 region check: Bedrock is demanded even when both tiers run on the deployer's endpoint]
+file = scripts/region_check.py
+find = if bedrock_tiers:
+replace = if True:
+expect = tests/test_region_20261217.py::test_bedrock_is_not_asked_for_when_both_tiers_run_on_the_deployers_endpoint
+
+[M2077 region check: a check that could not run counts as passed]
+file = scripts/region_check.py
+find = elif got != "ok":
+replace = elif False:
+expect = tests/test_region_20261217.py::test_a_check_that_could_not_run_is_not_a_pass
+
+[M2078 region check: a stage is deployed a second time in another Region without a word]
+file = scripts/region_check.py
+find = if deployed and deployed != home:
+replace = if False:
+expect = tests/test_region_20261217.py::test_a_stage_is_not_silently_deployed_a_second_time_in_another_region
+
+[M2079 region check: the relay Regions are not checked for a CDK bootstrap]
+file = scripts/region_check.py
+find = for r in dict.fromkeys((home, FIXED, *relays)):
+replace = for r in dict.fromkeys((home, FIXED)):
+expect = tests/test_region_20261217.py::test_every_region_a_stack_goes_to_must_be_bootstrapped
+
+[M2100 public exploit: a statement that an exploit exists is not read (oss-security 「exploit linked below」, 「Public exploit out.」)]
+file = src/radar/signals.py
+find = for m in _POC_PUBLIC.finditer(text))
+replace = for m in _POC_PUBLIC.finditer(""))
+expect = tests/test_public_exploit_20261217.py::test_the_dirty_wrap_reports_say_a_public_exploit_exists
+
+[M2101 public exploit: a denial or a hypothetical before the phrase counts (「no public exploit」, 「before a public exploit appears」)]
+file = src/radar/signals.py
+find = return any(not _POC_PUBLIC_NEG.search(text[:m.start()]) and not _POC_PUBLIC_NOT.search(text[m.end():])
+replace = return any(not _POC_PUBLIC_NOT.search(text[m.end():])
+expect = tests/test_public_exploit_20261217.py::test_the_word_exploit_a_denial_or_a_hypothetical_is_not
+
+[M2102 public exploit: a denial after the phrase counts (「a public exploit is not available」)]
+file = src/radar/signals.py
+find = return any(not _POC_PUBLIC_NEG.search(text[:m.start()]) and not _POC_PUBLIC_NOT.search(text[m.end():])
+replace = return any(not _POC_PUBLIC_NEG.search(text[:m.start()])
+expect = tests/test_public_exploit_20261217.py::test_the_word_exploit_a_denial_or_a_hypothetical_is_not
+
+[M2103 public exploit: the CERT status table 「POC状态 已公开」 is not read]
+file = src/radar/signals.py
+find = r"|(?:利用代码|EXP|漏洞利用|利用工具)\s*(?:状态\s*[:：]?\s*)?已(?:经)?公开|POC\s*状态\s*[:：]?\s*已公开"
+replace = r"|(?:利用代码|漏洞利用|利用工具)\s*已(?:经)?公开"
+expect = tests/test_public_exploit_20261217.py::test_the_dirty_wrap_reports_say_a_public_exploit_exists
+
+[M2105 public exploit: every report is a PoC (normalize no longer reads the words)]
+file = src/radar/pipeline.py
+find = poc = bool(raw.extra.get("poc")) or signals.poc(blob)
+replace = poc = True
+expect = tests/test_public_exploit_20261217.py::test_a_news_report_is_still_judged_by_its_words
+
+[M2106 path C root / escape: the branch is not consulted (Dirty Wrap stays P1)]
+file = src/radar/pipeline.py
+find = or _root_escape_host(ev.domain, items, expl, _reporters(items, groups), ev.title)
+replace = or False
+expect = tests/test_path_c_root_escape_20261217.py::test_dirty_wrap_is_p0_end_to_end
+
+[M2107 path C root / escape: any product qualifies (an application's privilege escalation becomes P0)]
+file = src/radar/pipeline.py
+find = and (p0class.place(i.title, ents).host or p0class.place(title, ents).host)
+replace = and True
+expect = tests/test_path_c_root_escape_20261217.py::test_an_application_privilege_escalation_with_a_public_exploit_stays_at_most_p1
+
+[M2108 path C root / escape: the branch skips path C's legs (no public exploit needed)]
+file = src/radar/pipeline.py
+find = if not _path_c_legs(ev_domain, exploitation, reporters):      # the same legs as the code-execution branch
+replace = if False:
+expect = tests/test_path_c_root_escape_20261217.py::test_each_condition_is_needed
+
+[M2109 path C root / escape: a denial or a precondition does not cancel the claim]
+file = src/radar/signals.py
+find = return "no" if _ROOT_ESCAPE_NEG.search(text) else "yes"
+replace = return "yes"
+expect = tests/test_path_c_root_escape_20261217.py::test_an_app_escalation_a_denial_or_a_precondition_is_not
+
+[M2110 path C root / escape: 「root」 as a word of 「root cause」 is the claim]
+file = src/radar/signals.py
+find = rf"(?i)\b{_ROOT_VERB}\b[^.]{{0,30}}?(?:\broot\b(?!\s+(?:cause|causes|directory|folder|path|certificates?|certs?|CAs?|domains?"
+replace = rf"(?i)\b(?:find|{_ROOT_VERB})\b[^.]{{0,30}}?(?:\broot\b(?!\s+(?:causes|directory|folder|path|certificates?|certs?|CAs?|domains?"
+expect = tests/test_path_c_root_escape_20261217.py::test_an_app_escalation_a_denial_or_a_precondition_is_not
+
+[M2111 path C root / escape: SYSTEM is read case-insensitively (「gain access to the system」)]
+file = src/radar/signals.py
+find = r"|zones?|of|keys?|store|node)\b)|\b(?-i:SYSTEM)\b|\bkernel[- ](?:level |mode )?privileges?\b|\bring ?0\b)"
+replace = r"|zones?|of|keys?|store|node)\b)|\bSYSTEM\b|\bkernel[- ](?:level |mode )?privileges?\b|\bring ?0\b)"
+expect = tests/test_path_c_root_escape_20261217.py::test_an_app_escalation_a_denial_or_a_precondition_is_not
+
+[M2112 path C root / escape: the hypervisor is not in the host layer]
+file = src/radar/p0class.py
+find = r"vmware\s+(?:workstation|fusion)(?=[^\n]{0,160}?\bguest)", host=True),
+replace = r"vmware\s+(?:workstation|fusion)(?=[^\n]{0,160}?\bguest)"),
+expect = tests/test_path_c_root_escape_20261217.py::test_the_host_layer_is_kernel_container_runtime_and_hypervisor
+
+[M2113 path C root / escape: every placement reads as the host layer]
+file = src/radar/p0class.py
+find = return self.product in PRODUCT and PRODUCT[self.product].host
+replace = return True
+expect = tests/test_path_c_root_escape_20261217.py::test_the_host_layer_is_kernel_container_runtime_and_hypervisor
+
+[M2114 path C root / escape: a word after 「root」 is excluded by its first letters (「root capabilities」 read as 「root CA」)]
+file = src/radar/signals.py
+find = r"|zones?|of|keys?|store|node)\b)|\b(?-i:SYSTEM)\b|\bkernel[- ](?:level |mode )?privileges?\b|\bring ?0\b)"
+replace = r"|zones?|of|keys?|store|node))|\b(?-i:SYSTEM)\b|\bkernel[- ](?:level |mode )?privileges?\b|\bring ?0\b)"
+expect = tests/test_path_c_root_escape_20261217.py::test_the_root_or_escape_sentence
+
+[M2115 public exploit: 「exploit」 the verb before 「public-facing」 is an exploit (Talos, 30-day dry run 12-17)]
+file = src/radar/signals.py
+find = r"|\bexploits?(?: code)? (?:is|are|was|were|has been|have been)(?: now| already)? public\b(?![- ]facing)"
+replace = r"|\bexploits?(?: code)? (?:(?:is|are|was|were|has been|have been) )?(?:now )?public\b"
+expect = tests/test_public_exploit_20261217.py::test_the_word_exploit_a_denial_or_a_hypothetical_is_not
+
+[M2116 public exploit: a question is a statement (「Is exploit code available?」, 「公开利用链是否可RCE」)]
+file = src/radar/signals.py
+find = r"|^[^.!。！\n]*[?？]|^[^。！？\n]{0,6}是否", re.IGNORECASE)
+replace = r"", re.IGNORECASE)
+expect = tests/test_public_exploit_20261217.py::test_the_word_exploit_a_denial_or_a_hypothetical_is_not
+
+[M2117 p0class: a bare 「httpd」 is Apache again (Tenda routers pass the cloud prefilter)]
+file = src/radar/p0class.py
+find = r"apache\s+(?:http|httpd)|apache2|(?<=\):\s)httpd|(?<!proftpd )(?<!lighttpd )mod_\w+"),
+replace = r"apache\s+(?:http|httpd)|apache2|httpd|(?<!proftpd )(?<!lighttpd )mod_\w+"),
+expect = tests/test_p0class_apache_context_20261217.py::test_a_daemon_named_httpd_or_another_servers_module_is_not_apache
+
+[M2118 p0class: a distro advisory's 「httpd」 package is no longer Apache]
+file = src/radar/p0class.py
+find = r"apache\s+(?:http|httpd)|apache2|(?<=\):\s)httpd|(?<!proftpd )(?<!lighttpd )mod_\w+"),
+replace = r"apache\s+(?:http|httpd)|apache2|(?<!proftpd )(?<!lighttpd )mod_\w+"),
+expect = tests/test_p0class_apache_context_20261217.py::test_apache_in_apache_context_is_still_apache
+
+[M2119 p0class: ProFTPD's mod_* is Apache]
+file = src/radar/p0class.py
+find = r"apache\s+(?:http|httpd)|apache2|(?<=\):\s)httpd|(?<!proftpd )(?<!lighttpd )mod_\w+"),
+replace = r"apache\s+(?:http|httpd)|apache2|(?<=\):\s)httpd|mod_\w+"),
+expect = tests/test_p0class_apache_context_20261217.py::test_a_daemon_named_httpd_or_another_servers_module_is_not_apache
+
+[M2120 p0class: an IP-KVM switch is a hypervisor]
+file = src/radar/p0class.py
+find = r"(?<!ip-)(?<!ip )kvm(?!\s+(?:devices?|switch(?:es)?))|qemu|xen|firecracker|cloud\s+hypervisor|"
+replace = r"kvm|qemu|xen|firecracker|cloud\s+hypervisor|"
+expect = tests/test_p0class_apache_context_20261217.py::test_an_ip_kvm_switch_is_no_hypervisor
+
+[M2121 merge: the event the bridging report matched first survives (the Binance theft absorbed into a 7-day-old bucket)]
+file = src/radar/pipeline.py
+find = keep = min(evs, key=lambda x: (evs[x].first_seen, -len(evs[x].item_ids), x))
+replace = keep = ids[0]
+expect = tests/test_merge_guards_20261221.py::test_a_late_follow_up_merges_under_the_theft_id_and_stays_p1
+
+[M2122 merge: the survivor is chosen, but not by age (larger first)]
+file = src/radar/pipeline.py
+find = keep = min(evs, key=lambda x: (evs[x].first_seen, -len(evs[x].item_ids), x))
+replace = keep = min(evs, key=lambda x: (-len(evs[x].item_ids), x))
+expect = tests/test_merge_survivor_20261221.py::test_a_never_notified_story_that_a_merge_raises_is_still_a_fresh_p0
+
+[M2123 merge: among events of one first report the size is ignored]
+file = src/radar/pipeline.py
+find = keep = min(evs, key=lambda x: (evs[x].first_seen, -len(evs[x].item_ids), x))
+replace = keep = min(evs, key=lambda x: (evs[x].first_seen, x))
+expect = tests/test_merge_survivor_20261221.py::test_ties_keep_the_larger_event_then_the_lower_id
+
+[M2124 merge: the survivor rule is never applied]
+file = src/radar/pipeline.py
+find = if eid and merge_ids:
+replace = if False:
+expect = tests/test_merge_guards_20261221.py::test_a_late_follow_up_merges_under_the_theft_id_and_stays_p1
+
+[M2125 tally: 「Crypto Theft Tops $10 Billion」 / 「Annual Stolen Funds Exceed」 are thefts again]
+file = src/radar/signals.py
+find = r"|\bcrypto theft (?:tops|exceeds?|hits|reaches|surpass\w*|at) (?:a )?(?:record\b|\$?\d)|\b(?:annual|yearly) stolen funds\b"
+replace = r""
+expect = tests/test_theft_tally_20261221.py::test_a_years_theft_tally_is_a_loss_tally_digest
+
+[M2126 tally: theft estimates / 「theft losses exceed」 / 「of all crypto taken」 are thefts again]
+file = src/radar/signals.py
+find = r"|\b(?:crypto )?theft estimates\b|\btheft losses (?:exceed|top|hit|reach)|\bof all crypto (?:stolen|taken)\b"
+replace = r""
+expect = tests/test_theft_tally_20261221.py::test_a_years_theft_tally_is_a_loss_tally_digest
+
+[M2127 tally: 「2026 年加密盗窃…」 is a theft again]
+file = src/radar/signals.py
+find = r"|20\d\d\s*年\s*加密(?:货币)?盗窃")
+replace = r"")
+expect = tests/test_theft_tally_20261221.py::test_a_years_theft_tally_is_a_loss_tally_digest
+
+[M2128 tally: 「crypto theft at / hits <victim>」 is a tally]
+file = src/radar/signals.py
+find = surpass\w*|at) (?:a )?(?:record\b|\$?\d)|\b(?:annual
+replace = surpass\w*|at) (?:a )?(?:record\b|\$?\d|\w)|\b(?:annual
+expect = tests/test_theft_tally_20261221.py::test_one_theft_is_not_a_tally
+
+[M2130 web3: an analyst's forecast loss is an incident again]
+file = src/radar/signals.py
+find = r"|\b(?:expected|projected|forecast(?:ed)?|anticipated|predicted)\s+(?:\S+\s+){0,3}?loss(?:es)?\b"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2131 web3: a 10-K / write-down / book loss is an incident again]
+file = src/radar/signals.py
+find = r"|\b10-[KQ]\b|\b(?:impairment|write-?downs?)\b|减值|账面损失|投资者(?:合计)?损失"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2132 web3: a sale at a loss is an incident again]
+file = src/radar/signals.py
+find = r"|\bat a (?:steep |big |heavy |huge |significant |major )?loss\b"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2133 web3: a trader taking / sitting on a loss is an incident again]
+file = src/radar/signals.py
+find = r"|\b(?:tak(?:e|es|ing|en)|sits?|sitting|book(?:s|ed|ing)?|realiz(?:e|es|ed|ing))\s+(?:on\s+)?an?\s+~?\$?[\d.,]+\s*"
+replace = r"|(?!x)x"
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2134 web3: a trader's lost trades are an incident again]
+file = src/radar/signals.py
+find = r"|\b(?:lost|losing) all \d+ trades\b|\btokens? traded\b|\bwinning trades?\b|\bbuy the top\b|\bsell the bottom\b|被(?:全部|完全)?清算|遭\s*\d+\s*次清算"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2135 web3: coins presumed 'lost' are a theft again]
+file = src/radar/signals.py
+find = r"|['‘’\"“”]lost['‘’\"“”]|\bloss data\b"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2136 web3: losing half of a holding is an incident again]
+file = src/radar/signals.py
+find = r"|\b(?:lost|lose|loses|losing)\s+(?:half|a third|a quarter|\d+(?:\.\d+)?%)\s+of\b"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2137 web3: a loss from selling (抛售 / 卖出) is an incident again]
+file = src/radar/signals.py
+find = r"|(?:抛售|卖出|出售)[^，。；]{0,12}损失"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2138 web3: a sentence / plea / acquittal is a theft again]
+file = src/radar/signals.py
+find = r"\b(?:sentenc(?:e|ed|es|ing)|indict(?:s|ed|ment)?|plead(?:s|ed)? guilty|guilty plea|convict\w*|acquit\w*|jailed"
+replace = r"\b(?:(?!x)x"
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2139 web3: a court order / a charge is a theft again]
+file = src/radar/signals.py
+find = r"|extradit\w*|appeals? court|court of appeals?|appeal(?:s|ed)? (?:ruling|against)|court[- ]order(?:s|ed)?|charged with"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2140 web3: a lawsuit is a theft again]
+file = src/radar/signals.py
+find = r"|\b(?:lawsuit|class[- ]action|sues|sued|suing|fined)\b"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2141 web3: 被判 / 起诉 / 上诉 is a theft again]
+file = src/radar/signals.py
+find = r"|判处|被判|获刑|有期徒刑|起诉|公诉|认罪|定罪|引渡|上诉|二审|宣判|法院(?:命令|裁定|下令)|罚款|罚金|诉讼",
+replace = r"|(?!x)x",
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2142 web3: a seizure through the courts loses its freeze]
+file = src/radar/signals.py
+find = return bool(_LEGAL_STEP.search(head)) and not _FROZEN.search(_NEGATED.sub("", head))
+replace = return bool(_LEGAL_STEP.search(head))
+expect = tests/test_web3_incident_20261221.py::test_a_seizure_through_the_courts_keeps_its_freeze
+
+[M2143 web3: 「拒绝归还」 reads as a return, so a lawsuit is a theft again]
+file = src/radar/signals.py
+find = return bool(_LEGAL_STEP.search(head)) and not _FROZEN.search(_NEGATED.sub("", head))
+replace = return bool(_LEGAL_STEP.search(head)) and not _FROZEN.search(head)
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2144 web3: a court step is never vetoed]
+file = src/radar/signals.py
+find = if _legal_step(t.split("\n", 1)[0]):
+replace = if False:
+expect = tests/test_web3_incident_20261221.py::test_a_report_that_is_no_theft_opens_no_incident
+
+[M2145 web3: a court step in a body vetoes the incident its headline reports]
+file = src/radar/signals.py
+find = if _legal_step(t.split("\n", 1)[0]):
+replace = if _legal_step(t):
+expect = tests/test_web3_incident_20261221.py::test_a_court_step_in_an_incident_reports_body_does_not_undo_it
+
+[M2146 amount: a non-incident headline's figure is a loss again (amount_kind)]
+file = src/radar/signals.py
+find = if _not_incident_head(t.split("\n", 1)[0]):
+replace = if False:
+expect = tests/test_web3_incident_20261221.py::test_its_figures_are_context_not_a_stolen_amount
+
+[M2147 amount: a non-incident headline's figure is a loss again (amount_mentions)]
+file = src/radar/signals.py
+find = if _not_incident_head((text or "").split("\n", 1)[0]):
+replace = if False:
+expect = tests/test_web3_incident_20261221.py::test_its_figures_are_context_not_a_stolen_amount
+
+[M2148 amount: a theft headline naming positions loses its stolen amount]
+file = src/radar/signals.py
+find = return _legal_step(head) or (not _THEFT.search(head) and bool(_LOSS_WORD_INCIDENT.search(head))
+replace = return _legal_step(head) or (bool(_LOSS_WORD_INCIDENT.search(head))
+expect = tests/test_web3_incident_20261221.py::test_a_real_theft_is_still_an_incident_with_its_stated_loss
+
+[M2149 tally: 「Crypto theft in 2026: losses exceed …」 is a theft again]
+file = src/radar/signals.py
+find = r"|\bcrypto theft in 20\d\d\b"
+replace = r""
+expect = tests/test_web3_incident_20261221.py::test_crypto_theft_in_a_year_is_a_tally
+
+[M2150 merge guards: a context-only report lends the pages it cites as plain keys]
+file = src/radar/pipeline.py
+find = cited = set() if item.eventful else _cited_keys(item)
+replace = cited = set()
+expect = tests/test_merge_guards_20261221.py::test_a_context_report_lends_its_event_none_of_the_pages_it_cites
+
+[M2151 merge guards: a context tweet lends the article it cites as a plain url: key]
+file = src/radar/pipeline.py
+find = | {f"url:{u}" for u in item.links}
+replace = | set()
+expect = tests/test_merge_guards_20261221.py::test_a_context_tweet_lends_neither_the_tweet_nor_the_article_it_cites
+
+[M2152 merge guards: a page a context report cites no longer finds its event]
+file = src/radar/pipeline.py
+find = out += [k + _CITED for k in out if k.startswith(("xs:", "url:")) and not k.endswith(_CTX)]
+replace = out += []
+expect = tests/test_merge_guards_20261221.py::test_a_context_report_lends_its_event_none_of_the_pages_it_cites
+
+[M2153 merge guards: a page a context report cites proves a merge]
+file = src/radar/pipeline.py
+find = cited = k.endswith(_CITED)      # a page some context report cites: found by it, no proof (_cited_keys)
+replace = cited = False
+expect = tests/test_merge_guards_20261221_victims.py::test_a_page_only_a_context_report_cites_proves_no_merge
+
+[M2154 merge guards: an event found only through a cited page absorbs the events the report links]
+file = src/radar/pipeline.py
+find = if not _may_prove_same_story(item) or ranked[0] not in plain:   # … nor by an event it finds only through _CITED
+replace = if not _may_prove_same_story(item):
+expect = tests/test_merge_guards_20261221_victims.py::test_a_page_only_a_context_report_cites_proves_no_merge
+
+[M2155 merge guards: a digest listed under an incident lends it its url and dg: key]
+file = src/radar/pipeline.py
+find = if is_digest(item) and not all(is_digest(i) for i in members):
+replace = if False:
+expect = tests/test_merge_guards_20261221.py::test_a_digest_listed_under_an_incident_lends_it_nothing
+
+[M2156 merge guards: every headline figure indexes the event, not only its loss]
+file = src/radar/pipeline.py
+find = or (loss and abs(float(k[4:]) - loss) <= Limits.LATE_LOSS_TOLERANCE * max(float(k[4:]), loss))]
+replace = or True]
+# 12-21 integration: the attackers'-moves test no longer reaches this rule (signals reads 「Shifts $109M in Stolen …」 as a move
+# since the second pass); the Lighter $15M report is still a stated loss of another sum and still needs it
+expect = tests/test_merge_guards_20261221_amounts_cves.py::test_a_ransom_of_another_sum_than_the_thefts_does_not_find_it
+
+[M2157 merge guards: an incident report joins an event of digests]
+file = src/radar/pipeline.py
+find = if item.eventful and not is_digest(item):
+replace = if False:
+expect = tests/test_merge_guards_20261221.py::test_an_incident_report_does_not_join_an_event_of_digests
+
+[M2158 merge guards: any event holding a dg: key counts as an event of digests]
+file = src/radar/pipeline.py
+find = return bool(ev) and any(k.startswith("dg:") for k in ev.keys) and all(k.startswith(("dg:", "url:")) for k in ev.keys)
+replace = return bool(ev) and any(k.startswith("dg:") for k in ev.keys)
+expect = tests/test_merge_guards_20261221.py::test_an_incident_event_holding_an_old_digest_key_still_takes_its_reports
+
+[M2159 merge guards: a digest is the bridge of two events]
+file = src/radar/pipeline.py
+find = return item.eventful and len(item.links) <= Limits.MERGE_MAX_LINKS and not is_digest(item)
+replace = return item.eventful and len(item.links) <= Limits.MERGE_MAX_LINKS
+expect = tests/test_merge_guards_20261221.py::test_a_digest_is_not_the_bridge_of_two_events
+
+[M2160 merge guards: the attack tx on both sides no longer proves one theft]
+file = src/radar/pipeline.py
+find = and not _unproved_web3_merge(cache[ranked[0]], cache[e], {ranked[0], e} <= attack)
+replace = and not _unproved_web3_merge(cache[ranked[0]], cache[e], False)
+expect = tests/test_merge_guards_20261221.py::test_the_attack_transaction_on_both_sides_proves_one_theft
+
+[M2161 merge guards: the web3 guards also judge vulnerability events]
+file = src/radar/pipeline.py
+find = if not a or not b or "web3" not in (a.domain, b.domain) or "vuln" in (a.domain, b.domain) or by_attack:
+replace = if not a or not b or by_attack:
+expect = tests/test_merge_guards_20261221_victims.py::test_the_web3_guards_leave_vulnerability_events_alone
+
+[M2162 merge guards: a nameless event weeks apart merges through links]
+file = src/radar/pipeline.py
+find = if weeks and not (a.entities and b.entities):
+replace = if False:
+expect = tests/test_merge_guards_20261221.py::test_a_bucket_that_mentions_the_victim_weeks_later_is_still_not_the_theft
+
+[M2163 merge guards: the same victim's late follow-ups no longer merge]
+file = src/radar/pipeline.py
+find = if weeks and not (a.entities and b.entities):
+replace = if weeks:
+expect = tests/test_merge_guards_20261221.py::test_a_late_follow_up_of_the_same_theft_still_merges
+
+[M2164 merge guards: a second theft of the victim weeks later merges with the first]
+file = src/radar/pipeline.py
+find = if weeks and x and y and abs(x - y) > Limits.LATE_LOSS_TOLERANCE * max(x, y):
+replace = if False:
+expect = tests/test_merge_guards_20261221.py::test_the_same_victim_weeks_later_with_another_loss_is_another_theft
+
+[M2165 merge guards: two nameless events are judged as if one were named]
+file = src/radar/pipeline.py
+find = if bool(a.entities) == bool(b.entities):
+replace = if False:
+expect = tests/test_merge_guards_20261221_victims.py::test_two_nameless_events_of_one_theft_still_merge_through_links
+
+[M2166 merge guards: a nameless event merges into another victim's exploit through links]
+file = src/radar/pipeline.py
+find = return not any(_names_event(w, named) for w in said)
+replace = return False
+expect = tests/test_merge_guards_20261221_victims.py::test_a_theft_naming_no_victim_is_not_merged_into_another_victims_exploit_by_links
+
+[M2167 merge guards: a nameless event's headline does not count as naming the victim]
+file = src/radar/pipeline.py
+find = said = {k.split(":", 1)[1] for k in nameless.keys if k.startswith(_NAME_KEYS)} | keys.entity_tokens(nameless.title)
+replace = said = {k.split(":", 1)[1] for k in nameless.keys if k.startswith(_NAME_KEYS)}
+expect = tests/test_merge_guards_20261221_victims.py::test_a_nameless_report_whose_headline_names_the_victim_still_joins_it
+
+[M2168 merge guards: a multi-CVE listing lends every CVE it names]
+file = src/radar/pipeline.py
+find = every = {c for c in every if c in core or c in lent}
+replace = every = set(every)
+expect = tests/test_merge_guards_20261221_amounts_cves.py::test_a_catalog_entry_naming_two_cves_does_not_lend_the_other_one
+
+[M2169 merge guards: a chain report naming the product no longer lends its second CVE]
+file = src/radar/pipeline.py
+find = return bool(held & (keys.entity_tokens(item.title or "") | set(keys.cves(item.title or ""))))
+replace = return False
+expect = tests/test_merge_guards_20261221_amounts_cves.py::test_a_chain_report_naming_the_product_lends_its_second_cve
+
+[M2170 a lent CVE past the window counts as the same story]
+file = src/radar/notify.py
+find = if recent or cves <= told:
+replace = if recent or True:
+expect = tests/test_notice_gate_20261221.py::test_the_same_cve_at_any_age_is_the_same_story
+
+[M2171 the same victim past 72 h is never the same story]
+file = src/radar/notify.py
+find = if v.get("domain") in STORY_DOMAINS and r.get("d") in STORY_DOMAINS and first and first <= (r.get("at") or ""):
+replace = if False:
+expect = tests/test_notice_gate_20261221.py::test_the_old_ledger_row_without_a_victim_still_matches_through_its_event
+
+[M2172 a later second theft of the same victim is held as the old story]
+file = src/radar/notify.py
+find = if v.get("domain") in STORY_DOMAINS and r.get("d") in STORY_DOMAINS and first and first <= (r.get("at") or ""):
+replace = if v.get("domain") in STORY_DOMAINS and r.get("d") in STORY_DOMAINS and first:
+expect = tests/test_notice_gate_20261221.py::test_a_second_theft_of_a_victim_robbed_months_ago_is_a_new_p0
+
+[M2173 the old-story rule G11 is gone]
+file = src/radar/notify.py
+find = if v.get("p0_cause"):
+replace = if False:
+expect = tests/test_notice_gate_20261221.py::test_an_old_story_made_p0_by_a_merge_is_held_not_sent_and_checked_again
+
+[M2174 an old story is recorded as blocked instead of held]
+file = src/radar/notify.py
+find = "no_cve", "old_story_not_new"
+replace = "no_cve"
+expect = tests/test_notice_gate_20261221.py::test_an_old_story_made_p0_by_a_merge_is_held_not_sent_and_checked_again
+
+[M2175 a young story is questioned too]
+file = src/radar/notify.py
+find = if not (fs and ba) or ba - fs < timedelta(days=Limits.NOTIFY_OLD_STORY_DAYS):
+replace = if not (fs and ba):
+expect = tests/test_notice_gate_20261221.py::test_the_cause_reads_the_timeline
+
+[M2176 an event created at P0 by a repair has no P0 run]
+file = src/radar/notify.py
+find = [t for t in timeline if t.get("kind") == "created"][:1]
+replace = []
+expect = tests/test_notice_gate_20261221_station.py::test_a_deleted_notice_is_not_posted_again_when_a_repair_moves_its_reports_to_a_new_event
+
+[M2177 the pipeline's on-chain mark is ignored]
+file = src/radar/notify.py
+find = if change.get("by") == "onchain":
+replace = if False:
+expect = tests/test_notice_gate_20261221.py::test_the_cause_reads_the_timeline
+
+[M2178 a fresh KEV entry that also merged is held as a merge]
+file = src/radar/notify.py
+find = return None       # the run's own report says exploited
+replace = pass  #
+expect = tests/test_notice_gate_20261221.py::test_a_fresh_kev_entry_that_also_merged_is_new_evidence_but_a_weeks_old_one_is_not
+
+[M2179 a recompute without a report is taken for new evidence]
+file = src/radar/notify.py
+find = if change.get("item_id") is None:
+replace = if False:
+expect = tests/test_notice_gate_20261221.py::test_the_cause_reads_the_timeline
+
+[M2180 a weeks-old KEV entry brought in by a merge counts as fresh evidence]
+file = src/radar/notify.py
+find = at - pub <= timedelta(hours=Limits.NOTIFY_FRESH_EVIDENCE_HOURS)
+replace = True
+expect = tests/test_notice_gate_20261221.py::test_a_fresh_kev_entry_that_also_merged_is_new_evidence_but_a_weeks_old_one_is_not
+
+[M2181 a theft's late P0 says exploited again]
+file = src/radar/notify.py
+find = if not (domain == "web3" and kind == "exploitation_change")
+replace = if True
+expect = tests/test_notice_gate_20261221_station.py::test_a_theft_says_its_corroboration_not_exploited
+
+[M2182 the P0 path is not said when nothing else changed]
+file = src/radar/notify.py
+find = if rule:     # the event says which rule made it P0
+replace = if False:
+expect = tests/test_notice_gate_20261221_station.py::test_a_rule_path_is_the_reason_instead_of_rule_change
+
+[M2183 the ledger puts the window first and cuts the front again]
+file = src/radar/notify.py
+find = rows = sorted([*ledger, entry], key=lambda r: r.get("at") or "")[-Limits.NOTIFY_P0_LEDGER_MAX:]
+replace = rows = [entry, *ledger][-Limits.NOTIFY_P0_LEDGER_MAX:]
+expect = tests/test_notice_gate_20261221_station.py::test_at_the_cap_the_oldest_send_is_forgotten_not_a_recent_one
+
+[M2184 the ledger row may outgrow the state row limit]
+file = src/radar/notify.py
+find = while len(rows) > 1 and len(json.dumps({"rows": rows}).encode()) > Limits.NOTIFY_STATE_ROW_MAX_BYTES:
+replace = while False:
+expect = tests/test_notice_gate_20261221_station.py::test_the_ledger_row_stays_under_the_state_row_limit
+
+[M2185 an old ledger row is not read through its event]
+file = src/radar/notify_station.py
+find = out.append(r if e is None else
+replace = out.append(r if True else
+expect = tests/test_notice_gate_20261221.py::test_the_old_ledger_row_without_a_victim_still_matches_through_its_event
+
+[M2186 a deleted notice's story is announced again under the survivor]
+file = src/radar/notify_station.py
+find = if was.get("gone") and to and "p0" in (was.get("keys") or []):
+replace = if False:
+expect = tests/test_notice_gate_20261221_station.py::test_a_deleted_notice_is_not_posted_again_when_its_story_is_merged_into_another_id
+
+[M2187 a never-sent backfill marker gets a correction]
+file = src/radar/notify_station.py
+find = quiet = "p0" in (was.get("keys") or []) and not was.get("thread") and not was.get("sent_at")
+replace = quiet = False
+expect = tests/test_notice_gate_20261221_station.py::test_a_backfill_marker_keeps_the_survivor_quiet_and_gets_no_correction
+
+[M2188 the station never reads the raising report]
+file = src/radar/notify_station.py
+find = ids = notify.evidence_to_read(e.timeline, e.first_seen, e.domain)
+replace = ids = []
+expect = tests/test_notice_gate_20261221.py::test_a_fresh_kev_entry_that_also_merged_is_new_evidence_but_a_weeks_old_one_is_not
+
+[M2189 the gate reads only the 72-hour window again]
+file = src/radar/notify_station.py
+find = if probs := notify.gate(m, v, site_url, told or [], nowi):
+replace = if probs := notify.gate(m, v, site_url, recent):
+expect = tests/test_notice_gate_20261221.py::test_the_live_12_21_send_is_not_announced_again
+
+[M2190 p0class: ESXi / ESX is VMware's enterprise tile again, not the hypervisor]
+file = src/radar/p0class.py
+find = r"vmware\s+(?:vsphere\s+)?esxi?|esxi|vsphere\s+hypervisor|
+replace = r"vsphere\s+hypervisor|
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2191 p0class: the vSphere Hypervisor is not the hypervisor]
+file = src/radar/p0class.py
+find = esxi|vsphere\s+hypervisor|windows
+replace = esxi|windows
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2192 p0class: 「Windows Hyper-V …」 places as Windows (the tie at 「Windows」 goes to Windows)]
+file = src/radar/p0class.py
+find = windows(?::\s+microsoft\s+windows)?\s+hyper-v|hyper-v|
+replace = hyper-v|
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2193 p0class: the KEV form 「Microsoft Windows: Microsoft Windows Hyper-V」 places as Windows]
+file = src/radar/p0class.py
+find = windows(?::\s+microsoft\s+windows)?\s+hyper-v|
+replace = windows\s+hyper-v|
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2194 p0class: a Workstation / Fusion guest-to-host escape is not the hypervisor]
+file = src/radar/p0class.py
+find = r"vmware\s+(?:workstation|fusion)(?=[^\n]{0,160}?\bguest)", host=True),
+replace = r"(?!x)x", host=True),
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2195 p0class: every Workstation / Fusion bug is the hypervisor (vmware-authd / HGFS local escalations too)]
+file = src/radar/p0class.py
+find = vmware\s+(?:workstation|fusion)(?=[^\n]{0,160}?\bguest)
+replace = vmware\s+(?:workstation|fusion)
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2196 p0class: Xen Orchestra (a web console) is the hypervisor]
+file = src/radar/p0class.py
+find = _P("xenorchestra", "Xen Orchestra", "enterprise", r"xen\s+orchestra"),
+replace = _P("xenorchestra", "Xen Orchestra", "enterprise", r"(?!x)x"),
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2197 p0class: Docker Desktop is Docker, a host-layer cloud component]
+file = src/radar/p0class.py
+find = r"docker[\s-]+(?:desktop|sandboxes)"),
+replace = r"(?!x)x"),
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2198 p0class: an app deployed with Docker (「… over the docker WebSocket」, docker-compose.yml) is Docker]
+file = src/radar/p0class.py
+find = r"docker(?![\s-]+(?:compose|lab|environment|deployments?|run|networks?|websocket|api\s+proxy|server))", host=True),
+replace = r"docker", host=True),
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2199 p0class: Podman / crun / LXC / LXD / Incus / gVisor / Kata / Dragonball are not container runtimes]
+file = src/radar/p0class.py
+find = r"containerd|runc|cri-o|podman|crun|lxc|lxd|incus|gvisor|runsc|kata[\s-]+containers?|dragonball|"
+replace = r"containerd|runc|cri-o|"
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2200 p0class: the NVIDIA Container Toolkit is not a container runtime]
+file = src/radar/p0class.py
+find = r"nvidia[\s-]+container[\s-]+toolkit|libnvidia-container|nvidia-ctk", host=True),
+replace = r"(?!x)x", host=True),
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2201 p0class: an app 「… for Linux」 is the Linux kernel]
+file = src/radar/p0class.py
+find = r"(?<!for\s)linux(?:\s+kernel)?|
+replace = r"linux(?:\s+kernel)?|
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2202 p0class: FreeRTOS-Kernel is the Linux kernel]
+file = src/radar/p0class.py
+find = |(?<!freertos-)kernel(?!\s+streaming)|
+replace = |kernel(?!\s+streaming)|
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2203 p0class: Windows' 「Kernel Streaming」 driver is the Linux kernel]
+file = src/radar/p0class.py
+find = |(?<!freertos-)kernel(?!\s+streaming)|
+replace = |(?<!freertos-)kernel|
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2204 p0class: the kernel CNA's subsystem titles (netfilter / nf_tables / io_uring / bpf / kTLS / ksmbd) are unregistered tiles]
+file = src/radar/p0class.py
+find = r"netfilter|nf_tables|io_uring(?!_)|(?<!-)e?bpf(?![-.])|ktls|net/tls|ksmbd", host=True),
+replace = r"(?!x)x", host=True),
+expect = tests/test_vuln_coverage_20261221.py::test_the_host_layer_by_its_real_names
+
+[M2205 p0class: an eBPF tool's repository (fim-ebpf) or Netdata's ebpf.plugin is the Linux kernel]
+file = src/radar/p0class.py
+find = |(?<!-)e?bpf(?![-.])|
+replace = |e?bpf|
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2206 p0class: the io_uring_scanner tool is the Linux kernel]
+file = src/radar/p0class.py
+find = |io_uring(?!_)|
+replace = |io_uring|
+expect = tests/test_vuln_coverage_20261221.py::test_what_only_names_a_host_word_is_not_the_host_layer
+
+[M2207 collect: an oss-security entry keeps only the feed's snippet (the post page is never read)]
+file = src/radar/collect.py
+find = if source.source_id in LIST_ARCHIVE_HOSTS:
+replace = if False:
+expect = tests/test_vuln_coverage_20261221_list_post.py::test_the_post_body_replaces_the_snippet
+
+[M2208 collect: a post that could not be read falls back to the snippet silently]
+file = src/radar/collect.py
+find = st["snippet_only"] = st.get("snippet_only", 0) + 1
+replace = pass
+expect = tests/test_vuln_coverage_20261221_list_post.py::test_an_unreadable_post_degrades_to_the_snippet_and_says_so
+
+[M2209 collect: no per-run cap on post pages read]
+file = src/radar/collect.py
+find = if fetched >= Limits.LIST_POST_FETCHES:
+replace = if False:
+expect = tests/test_vuln_coverage_20261221_list_post.py::test_over_the_per_run_cap_posts_wait_for_the_next_run
+
+[M2210 Collect back at 512 MB, under the peak it was OOM-killed at]
+file = infra/stack.py
+find = COLLECT_MEMORY_MB = 1024
+replace = COLLECT_MEMORY_MB = 512
+expect = tests/test_infra_health_20261221.py::test_collect_has_memory_headroom_over_the_peak_it_was_killed_at
+
+[M2211 the Collect memory setting never reaches the function]
+file = infra/stack.py
+find = collect_fn.node.default_child.memory_size = COLLECT_MEMORY_MB
+replace = collect_fn.node.default_child.memory_size = 512
+expect = tests/test_infra_health_20261221.py::test_collect_has_memory_headroom_over_the_peak_it_was_killed_at
+
+[M2212 Plan has no Errors alarm]
+file = infra/stack.py
+find = for station, station_fn in (("Plan", plan_fn), ("Collect", collect_fn),
+replace = for station, station_fn in (("Collect", collect_fn),
+expect = tests/test_infra_health_20261221.py::test_plan_and_collect_have_an_errors_alarm_like_every_other_station
+
+[M2213 Collect has no Errors alarm]
+file = infra/stack.py
+find = for station, station_fn in (("Plan", plan_fn), ("Collect", collect_fn),
+replace = for station, station_fn in (("Plan", plan_fn),
+expect = tests/test_infra_health_20261221.py::test_plan_and_collect_have_an_errors_alarm_like_every_other_station
+
+[M2214 one skipped Collect batch does not page]
+file = infra/stack.py
+find = '{ $.type = "PassStateEntered" && $.details.name = "CollectFailed" }'), 30), 1)
+replace = '{ $.type = "PassStateEntered" && $.details.name = "CollectFailed" }'), 30), 2)
+expect = tests/test_infra_health_20261221.py::test_one_skipped_collect_batch_pages
+
+[M2215 the skipped-batch filter counts a state the Collect step is not caught into]
+file = infra/stack.py
+find = $.details.name = "CollectFailed" }'
+replace = $.details.name = "CollectAll" }'
+expect = tests/test_infra_health_20261221.py::test_one_skipped_collect_batch_pages
+
+[M2216 the skipped-batch filter reads a log the cycle does not write]
+file = infra/stack.py
+find = log_metric("CollectSkipped", cycle_logs,
+replace = log_metric("CollectSkipped", process_fn.log_group,
+expect = tests/test_infra_health_20261221.py::test_one_skipped_collect_batch_pages
+
+[M2217 one crashed cycle does not page (needs two, as CycleFailed did on 12-20)]
+file = infra/stack.py
+find = f'{{ $.type = "ExecutionFailed" && {not_transient} }}'), 30), 1)
+replace = f'{{ $.type = "ExecutionFailed" && {not_transient} }}'), 30), 2)
+expect = tests/test_infra_health_20261221.py::test_one_cycle_that_crashed_pages_and_only_the_errors_the_steps_retry_are_left_to_cycle_failed
+
+[M2218 a throttle the steps already retried pages as a crash]
+file = infra/stack.py
+find = transient = sorted({*RETRIED_ERRORS, *THROTTLED_ERRORS, *CDK_RETRIED_ERRORS})
+replace = transient = sorted({*RETRIED_ERRORS, *CDK_RETRIED_ERRORS})
+expect = tests/test_infra_health_20261221.py::test_one_cycle_that_crashed_pages_and_only_the_errors_the_steps_retry_are_left_to_cycle_failed
+
+[M2219 the 12-20 segfault (Runtime.ExitError) is treated as transient]
+file = infra/stack.py
+find = transient = sorted({*RETRIED_ERRORS, *THROTTLED_ERRORS, *CDK_RETRIED_ERRORS})
+replace = transient = sorted({*RETRIED_ERRORS, *THROTTLED_ERRORS, *CDK_RETRIED_ERRORS, "Runtime.ExitError"})
+expect = tests/test_infra_health_20261221.py::test_one_cycle_that_crashed_pages_and_only_the_errors_the_steps_retry_are_left_to_cycle_failed
+
+[M2220 the crash filter ORs its exclusions (matches every log line)]
+file = infra/stack.py
+find = not_transient = " && ".join(f'$.details.error != "{e}"' for e in transient)
+replace = not_transient = " || ".join(f'$.details.error != "{e}"' for e in transient)
+expect = tests/test_infra_health_20261221.py::test_one_cycle_that_crashed_pages_and_only_the_errors_the_steps_retry_are_left_to_cycle_failed
+
+[M2221 the radar stack's CDK handlers log to groups that never expire]
+file = infra/stack.py
+find = provider_logs.keep(self)   # last:
+replace = pass   # last:
+expect = tests/test_infra_health_20261221.py::test_every_lambda_function_logs_to_a_group_with_a_retention
+
+[M2222 the Continuum stack's BucketDeployment logs to a group that never expires]
+file = infra/continuum_stack.py
+find = provider_logs.keep(self)   # BucketDeployment
+replace = pass   # BucketDeployment
+expect = tests/test_infra_health_20261221.py::test_every_lambda_function_logs_to_a_group_with_a_retention
+
+[M2223 the WAF demo stack's auto-delete handler logs to a group that never expires]
+file = infra/mitigate_stack.py
+find = provider_logs.keep(self)   # the auto-delete-objects
+replace = pass   # the auto-delete-objects
+expect = tests/test_infra_health_20261221.py::test_every_lambda_function_logs_to_a_group_with_a_retention
+
+[M2224 the handlers' new log groups keep logs for ever]
+file = infra/provider_logs.py
+find = RETENTION = logs.RetentionDays.ONE_MONTH
+replace = RETENTION = logs.RetentionDays.INFINITE
+expect = tests/test_infra_health_20261221.py::test_every_lambda_function_logs_to_a_group_with_a_retention
+
+[M2225 sources: a feed failing for weeks is not singled out as dead (12-21: six feeds, 17–37 days, listed like flaps)]
+file = src/radar/publish.py
+find = and now - ok_at >= timedelta(days=Limits.SOURCE_DEAD_DAYS):
+replace = and False:
+expect = tests/test_source_health_20261221.py::test_a_feed_failing_for_weeks_is_dead_with_its_date_and_a_flap_is_not
+
+[M2226 sources: a source failing for a few hours counts as dead]
+file = src/radar/publish.py
+find = and now - ok_at >= timedelta(days=Limits.SOURCE_DEAD_DAYS):
+replace = and now - ok_at >= timedelta(0):
+expect = tests/test_source_health_20261221.py::test_a_feed_failing_for_weeks_is_dead_with_its_date_and_a_flap_is_not
+
+[M2227 sources: a source that never succeeded is given a date and called dead]
+file = src/radar/publish.py
+find = ok_at = timeutil.parse(st.get("last_success"))
+replace = ok_at = timeutil.parse(st.get("last_success") or "2026-01-01T00:00:00Z")
+expect = tests/test_source_health_20261221.py::test_a_feed_failing_for_weeks_is_dead_with_its_date_and_a_flap_is_not
+
+[M2228 sources: an old last success alone is "dead", failing or not]
+file = src/radar/publish.py
+find = if int(st.get("consecutive_failures") or 0) >= Limits.SOURCE_FAILING_AFTER and ok_at is not None \
+replace = if ok_at is not None \
+expect = tests/test_source_health_20261221.py::test_a_feed_failing_for_weeks_is_dead_with_its_date_and_a_flap_is_not
+
+[M2229 ops: a dead source is listed again per source among the flaps]
+file = src/radar/ops.py
+find = if s.get("source_id") in dead:
+replace = if False:
+expect = tests/test_source_health_20261221.py::test_ops_lists_the_dead_once_with_dates_and_keeps_the_flaps_per_source
+
+[M2230 ops: the dead sources get no item]
+file = src/radar/ops.py
+find = dead = sorted((r for r in rows if r["kind"] == "dead"), key=lambda r: r["since"])
+replace = dead = []
+expect = tests/test_source_health_20261221.py::test_ops_lists_the_dead_once_with_dates_and_keeps_the_flaps_per_source
+
+[M2231 announce: a dead source is announced every cycle]
+file = src/radar/publish.py
+find = return [r for r in rows if seen.get(r["source_id"]) != r["since"]]
+replace = return rows
+expect = tests/test_source_health_20261221.py::test_a_dead_source_is_announced_once_per_failure_streak
+
+[M2232 announce: the announced ledger is never written]
+file = src/radar/publish.py
+find = store.put_source_state(DEAD_KEY, {"sources": cur, "at": timeutil.iso(now)})
+replace = pass
+expect = tests/test_source_health_20261221.py::test_a_dead_source_is_announced_once_per_failure_streak
+
+[M2233 silent: the source's rhythm is ignored — a weekend is three quiet days again (12-21: 28 sources)]
+file = src/radar/publish.py
+find = return {w for w, ns in seen.items() if len(ns) < Limits.SOURCE_RHYTHM_MIN_SAMPLES
+replace = return set(range(7)) or {w for w, ns in seen.items() if len(ns) < Limits.SOURCE_RHYTHM_MIN_SAMPLES
+expect = tests/test_source_health_20261221.py::test_a_weekend_is_not_three_quiet_days_of_a_weekday_publisher
+
+[M2234 silent: a post on an off day does not count]
+file = src/radar/publish.py
+find = and not any(days.get(day(d)) for d in range(span)):
+replace = and not any(days.get(day(d)) for d in pub[:len(quiet)]):
+expect = tests/test_source_health_20261221.py::test_a_post_on_an_off_day_counts_as_activity
+
+[M2235 silent: today's partial count is taken as rhythm evidence]
+file = src/radar/publish.py
+find = if d < today:
+replace = if d <= today:
+expect = tests/test_source_health_20261221.py::test_the_rhythm_comes_from_the_stored_weekdays
+
+[M2236 silent: a weekday with too few samples is judged off]
+file = src/radar/publish.py
+find = return {w for w, ns in seen.items() if len(ns) < Limits.SOURCE_RHYTHM_MIN_SAMPLES
+replace = return {w for w, ns in seen.items() if False
+expect = tests/test_source_health_20261221.py::test_the_rhythm_comes_from_the_stored_weekdays
+
+[M2237 silent: every sampled weekday is a publishing day whatever the source did on it]
+file = src/radar/publish.py
+find = or sum(1 for n in ns if n) >= Limits.SOURCE_RHYTHM_SHARE * len(ns)}
+replace = or True}
+expect = tests/test_source_health_20261221.py::test_a_weekend_is_not_three_quiet_days_of_a_weekday_publisher
+
+[M2238 silent: a source with no reliable weekday breaks the check]
+file = src/radar/publish.py
+find = if len(pub) < len(quiet):
+replace = if False:
+expect = tests/test_source_health_20261221.py::test_a_weekend_is_not_three_quiet_days_of_a_weekday_publisher
+
+[M2239 anomaly: one event alarms again the same day for the same kind (Kaspa twice in five hours)]
+file = src/radar/anomaly.py
+find = again = m["fired"].get(r["kind"]) == day
+replace = again = False
+expect = tests/test_source_health_20261221_anomaly.py::test_once_a_day_per_event_and_kind_and_a_new_day_or_kind_alarms_again
+
+[M2240 anomaly: a loss flipping back to a figure it alarmed on alarms again (Drift, UXLINK)]
+file = src/radar/anomaly.py
+find = back = r["kind"] == "loss_changed" and not r.get("p0_flip") \
+replace = back = False and not r.get("p0_flip") \
+expect = tests/test_source_health_20261221_anomaly.py::test_the_logged_fortnight_alarms_on_new_figures_and_not_on_flips_back
+
+[M2241 anomaly: a flip back that crosses P0 is silenced like any other]
+file = src/radar/anomaly.py
+find = back = r["kind"] == "loss_changed" and not r.get("p0_flip") \
+replace = back = r["kind"] == "loss_changed" \
+expect = tests/test_source_health_20261221_anomaly.py::test_a_flip_back_that_crosses_p0_still_alarms
+
+[M2242 anomaly: an advisory bringing its own CVE list to a CVE-less event is a jump (six CISA ICS alarms)]
+file = src/radar/anomaly.py
+find = if b["cves"]:   # noqa: SIM102 — nested so the CVE-jump condition stays one line (mutation M1191's anchor)
+replace = if True:
+expect = tests/test_source_health_20261221_anomaly.py::test_an_advisory_bringing_its_own_cve_list_is_not_a_jump
+
+[M2243 anomaly: the per-event memory never ages out]
+file = src/radar/anomaly.py
+find = memo = dict(sorted(((k, v) for k, v in memo.items() if v.get("at", "") >= since),
+replace = memo = dict(sorted(((k, v) for k, v in memo.items() if True),
+expect = tests/test_source_health_20261221_anomaly.py::test_a_known_figure_is_forgotten_after_the_memory_window_and_the_memory_is_capped
+
+[M2244 anomaly: the cycle's snapshot drops the severity, so no change ever crosses P0]
+file = src/radar/anomaly.py
+find = "loss": ev.amount_usd_latest, "title": ev.title, "severity": ev.severity}
+replace = "loss": ev.amount_usd_latest, "title": ev.title}
+expect = tests/test_source_health_20261221_anomaly.py::test_a_loss_row_carries_its_figures_and_whether_it_crossed_p0
+
+[M2245 ledger: rows older than CLUSTER_LEDGER_COMPACT_DAYS keep every field]
+file = src/radar/cluster_judge.py
+find = c = compact_row(v) if old else v
+replace = c = v
+expect = tests/test_respond_ledger_20261221_cluster.py::test_old_rows_keep_what_their_readers_use_and_young_rows_stay_whole
+
+[M2246 ledger: a compacted 'same' row loses the why the event page shows]
+file = src/radar/cluster_judge.py
+find = if row.get("verdict") == "same" or row.get("by") == "error":
+replace = if row.get("by") == "error":
+expect = tests/test_respond_ledger_20261221_cluster.py::test_every_reader_gives_the_same_answer_on_the_compacted_ledger
+
+[M2247 pack prune: a rule re-asserted within REQUIREMENT_IDLE_DAYS is released for another event's]
+file = src/radar/respond.py
+find = idle = sorted((n for n in mine if n not in gone and age[n] >= Limits.REQUIREMENT_IDLE_DAYS),
+replace = idle = sorted((n for n in mine if n not in gone and age[n] >= 0),
+expect = tests/test_respond_ledger_20261221.py::test_the_live_pack_releases_its_oldest_idle_rules_and_no_active_one
+
+[M2248 ledger: a compacted would-merge row is no longer a suggested merge]
+file = src/radar/cluster_judge.py
+find = out["would_merge"] = True
+replace = pass
+expect = tests/test_respond_ledger_20261221_cluster.py::test_every_reader_gives_the_same_answer_on_the_compacted_ledger
+
+[M2249 ledger: a shard over the target is not compacted whole before rows are dropped]
+file = src/radar/cluster_judge.py
+find = for k, v in list(out.items()):
+replace = for k, v in []:
+expect = tests/test_respond_ledger_20261221_cluster.py::test_a_young_shard_over_the_target_is_compacted_whole_before_anything_is_dropped
+
+[M2250 ledger: a shard still over the target is written as it is]
+file = src/radar/cluster_judge.py
+find = if size <= Limits.CLUSTER_SHARD_TARGET_BYTES:
+replace = if True:
+expect = tests/test_respond_ledger_20261221_cluster.py::test_a_ledger_twice_the_live_size_is_bounded_and_drops_old_non_same_rows_first
+
+[M2251 ledger: 'same' rows (the event page's links) are dropped like the rest]
+file = src/radar/cluster_judge.py
+find = for k in sorted(out, key=lambda x: (out[x].get("verdict") == "same", out[x].get("at") or "", x)):
+replace = for k in sorted(out, key=lambda x: (out[x].get("at") or "", x)):
+expect = tests/test_respond_ledger_20261221_cluster.py::test_a_ledger_twice_the_live_size_is_bounded_and_drops_old_non_same_rows_first
+
+[M2252 ledger: rows are dropped in key order, not oldest first]
+file = src/radar/cluster_judge.py
+find = for k in sorted(out, key=lambda x: (out[x].get("verdict") == "same", out[x].get("at") or "", x)):
+replace = for k in sorted(out, key=lambda x: (out[x].get("verdict") == "same", x)):
+expect = tests/test_respond_ledger_20261221_cluster.py::test_a_ledger_twice_the_live_size_is_bounded_and_drops_old_non_same_rows_first
+
+[M2253 ledger: a shard over the warn line or dropped rows say nothing]
+file = src/radar/cluster_judge.py
+find = if out["dropped"] or max(out["bytes"]) > Limits.CLUSTER_SHARD_WARN_BYTES:
+replace = if False:
+expect = tests/test_respond_ledger_20261221_cluster.py::test_a_ledger_twice_the_live_size_is_bounded_and_drops_old_non_same_rows_first
+
+[M2254 ledger: every save logs, whatever the size (the noise the 12-21 sweep counted)]
+file = src/radar/cluster_judge.py
+find = if out["dropped"] or max(out["bytes"]) > Limits.CLUSTER_SHARD_WARN_BYTES:
+replace = if True:
+expect = tests/test_respond_ledger_20261221_cluster.py::test_a_live_volume_ledger_fits_well_under_the_cap_and_keeps_every_row
+
+[M2255 pack: the live refusal is not read as a full pack]
+file = src/radar/respond.py
+find = if "ServiceQuotaExceeded" not in (err or ""):
+replace = if True:
+expect = tests/test_respond_ledger_20261221.py::test_a_refused_event_retries_once_a_day_after_the_prune_and_never_every_cycle
+
+[M2256 pack: a refusal leaves no wait state]
+file = src/radar/respond.py
+find = elif (cap := pack_full(err)) is not None:
+replace = elif (cap := pack_full(err)) is not None and False:
+expect = tests/test_respond_ledger_20261221.py::test_the_station_sends_one_refused_create_and_the_same_scans
+
+[M2257 pack: a waiting event is retried every cycle (the 12-21 behaviour)]
+file = src/radar/respond.py
+find = if wait and now < (wait.get("retry_at") or ""):
+replace = if False:
+expect = tests/test_respond_ledger_20261221.py::test_a_refused_event_retries_once_a_day_after_the_prune_and_never_every_cycle
+
+[M2258 pack: a refusal before the retry hour waits a whole day]
+file = src/radar/respond.py
+find = return (at if at > t else at + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+replace = return (at + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+expect = tests/test_respond_ledger_20261221.py::test_a_refusal_before_the_retry_hour_retries_the_same_day
+
+[M2259 pack: a rule written at last still reads as waiting]
+file = src/radar/respond.py
+find = st.pop("requirement_wait", None)    # written
+replace = pass    # written
+expect = tests/test_respond_ledger_20261221.py::test_the_rule_written_at_last_clears_the_wait
+
+[M2260 pack: an event that cooled down stays in the queue]
+file = src/radar/respond.py
+find = st.pop("requirement_wait", None)   # no longer wants a rule
+replace = pass   # no longer wants a rule
+expect = tests/test_respond_ledger_20261221.py::test_an_event_that_cools_down_leaves_the_queue
+
+[M2261 pack: a freed slot goes to whichever waiter is evaluated first]
+file = src/radar/respond.py
+find = ahead = ids[: ids.index(event_id)] if event_id in self.waiting else ids
+replace = ahead = []
+expect = tests/test_respond_ledger_20261221.py::test_a_freed_slot_goes_to_the_oldest_waiter_whichever_is_evaluated_first
+
+[M2262 pack: a slot is handed out with none free]
+file = src/radar/respond.py
+find = if self.free() - len([e for e in ahead if e not in self.granted]) <= 0:
+replace = if False:
+expect = tests/test_respond_ledger_20261221.py::test_a_freed_slot_goes_to_the_oldest_waiter_whichever_is_evaluated_first
+
+[M2263 pack: a rule already in a full pack waits for a slot it does not need]
+file = src/radar/respond.py
+find = return name not in budget.pack.names and not budget.pack.claim(event_id)
+replace = return not budget.pack.claim(event_id)
+expect = tests/test_respond_ledger_20261221.py::test_a_rule_already_in_the_pack_is_re_asserted_even_when_the_pack_is_full
+
+[M2264 pack prune: a full pack releases no idle rule (only the 14-day TTL)]
+file = src/radar/respond.py
+find = gone += idle[: max(0, need - free)]
+replace = pass
+expect = tests/test_respond_ledger_20261221.py::test_the_live_pack_releases_its_oldest_idle_rules_and_no_active_one
+
+[M2265 grounding: a Chinese-scaled amount (「90 亿」) is taken as its bare number, not its value]
+file = src/radar/analyst.py
+find = v = float(plain) * _CN_SCALE[cn.group(1)]
+replace = v = float(plain)
+expect = tests/test_analysis_quality_20261221.py::test_a_chinese_scaled_amount_is_grounded_by_an_equal_value_only
+
+[M2266 grounding: 「90 亿」 is grounded by a bare "90" (90 days) again]
+file = src/radar/analyst.py
+find = if cn and plain.count(".") <= 1:     # 「90 亿」 is a value
+replace = if False and cn:     # 「90 亿」 is a value
+expect = tests/test_analysis_quality_20261221.py::test_a_chinese_scaled_amount_is_grounded_by_an_equal_value_only
+
+[M2267 grounding: a source's scale word ("9 billion", "$3.8M", "63亿") is ignored]
+file = src/radar/analyst.py
+find = out.append(float(n.replace(",", "")) * (_CN_SCALE[cn] if cn else _EN_SCALE[en.lower()] if en else 1))
+replace = out.append(float(n.replace(",", "")))
+expect = tests/test_analysis_quality_20261221.py::test_a_chinese_scaled_amount_is_grounded_by_an_equal_value_only
+
+[M2268 grounding: a small number is matched by value ("5.0" grounded by "5")]
+file = src/radar/analyst.py
+find = if plain.count(".") <= 1 and float(plain) >= 1000:
+replace = if plain.count(".") <= 1:
+expect = tests/test_analysis_quality_20261221.py::test_a_large_plain_number_matches_its_value_but_a_small_one_only_as_written
+
+[M2269 grounding: "8.3.38,8.4" is read as one number again]
+file = src/radar/analyst.py
+find = _NUM = re.compile(r"\d+(?:,\d{3}(?!\d))*(?:\.\d+)*")
+replace = _NUM = re.compile(r"\d+(?:[.,]\d+)*")
+expect = tests/test_analysis_quality_20261221.py::test_a_version_line_is_grounded_by_a_version_of_that_line_only
+
+[M2270 grounding: a dot after a letter counts as a decimal point (「alpha.0.3.0」 never grounds "0.3.0")]
+file = src/radar/analyst.py
+find = return rf"(?<!\d)(?<!\d\.){re.escape(p)}(?!\d|\.\d)"
+replace = return rf"(?<![\d.]){re.escape(p)}(?!\d|\.\d)"
+expect = tests/test_analysis_quality_20261221.py::test_a_version_line_is_grounded_by_a_version_of_that_line_only
+
+[M2271 grounding: a version line (「8.2 系列」) is never grounded by a version of that line]
+file = src/radar/analyst.py
+find = if "." in plain and _SERIES_AFTER.match(after)
+replace = if False and "." in plain and _SERIES_AFTER.match(after)
+expect = tests/test_analysis_quality_20261221.py::test_a_version_line_is_grounded_by_a_version_of_that_line_only
+
+[M2272 grounding: any dotted number is a version line (「升级到 8.2」 grounded by "8.2.37")]
+file = src/radar/analyst.py
+find = _SERIES_AFTER = re.compile(r"\.[x*](?![a-z0-9])|
+replace = _SERIES_AFTER = re.compile(r"|\.[x*](?![a-z0-9])|
+expect = tests/test_analysis_quality_20261221.py::test_a_version_line_is_grounded_by_a_version_of_that_line_only
+
+[M2273 grounding: the loss the code stated in the prompt does not ground the brief's figure]
+file = src/radar/analyst.py
+find = values.append(float(facts["amount"]))
+replace = pass
+expect = tests/test_analysis_quality_20261221.py::test_the_facts_stated_in_the_prompt_ground_only_themselves
+
+[M2274 grounding: a CVE the prompt listed is checked against the cited reports again]
+file = src/radar/analyst.py
+find = body = _CVE_ID.sub(lambda m: " " if m.group(0).upper() in own else m.group(0), text)
+replace = body = text
+expect = tests/test_analysis_quality_20261221.py::test_the_facts_stated_in_the_prompt_ground_only_themselves
+
+[M2275 grounding: every CVE id is exempt, not only the event's own]
+file = src/radar/analyst.py
+find = body = _CVE_ID.sub(lambda m: " " if m.group(0).upper() in own else m.group(0), text)
+replace = body = _CVE_ID.sub(" ", text)
+expect = tests/test_analysis_quality_20261221.py::test_the_facts_stated_in_the_prompt_ground_only_themselves
+
+[M2276 grounding: whole dates (text or published_at) are not recognised]
+file = src/radar/analyst.py
+find = body = _dated(body, _source_dates(raw_src, [(stamps or {}).get(c, "") for c in cites]))
+replace = body = body
+expect = tests/test_analysis_quality_20261221.py::test_a_date_is_grounded_as_a_whole_date_by_the_text_or_the_reports_published_at
+
+[M2277 grounding: a brief's year is grounded by a source date without one (「2029 年 12 月 17 日」 by "Dec 17")]
+file = src/radar/analyst.py
+find = return any(mo == h[1] and da == h[2] and (y is None or y == h[0])
+replace = return any(mo == h[1] and da == h[2] and (y is None or h[0] is None or y == h[0])
+expect = tests/test_analysis_quality_20261221.py::test_a_date_is_grounded_as_a_whole_date_by_the_text_or_the_reports_published_at
+
+[M2278 grounding: the reports' published_at is not passed to the check]
+file = src/radar/analyst.py
+find = sent, miss = _grade(s, by_id, facts, rest, stamps)
+replace = sent, miss = _grade(s, by_id, facts, rest)
+expect = tests/test_analysis_quality_20261221.py::test_a_date_is_grounded_as_a_whole_date_by_the_text_or_the_reports_published_at
+
+[M2279 reason: a number held by an uncited report is reported as absent]
+file = src/radar/analyst.py
+find = why = "not_in_cited" if other is None else "uncited_item" if _in(n, after, other, other_values) else "absent"
+replace = why = "absent"
+expect = tests/test_analysis_quality_20261221.py::test_a_number_held_only_by_a_report_the_sentence_does_not_cite_stays_ungrounded_and_says_so
+
+[M2280 reason: a partial card stores only the code, not which number or why]
+file = src/radar/analyst.py
+find = out["reason"] = f"{codes[0]}: " + "; ".join(detail[:cap]) + more
+replace = out["reason"] = codes[0]
+expect = tests/test_analysis_quality_20261221.py::test_a_number_no_report_holds_is_named_absent
+
+[M2281 reason: the detail is unbounded]
+file = src/radar/analyst.py
+find = more = f"; +{len(detail) - cap} more" if len(detail) > cap else ""
+replace = more, cap = "", len(detail)
+expect = tests/test_analysis_quality_20261221.py::test_the_reason_is_bounded
+
+[M2282 membership: a repair move does not count (only merges do)]
+file = src/radar/analyst.py
+find = MEMBERSHIP_KINDS = ("merged", "repaired")
+replace = MEMBERSHIP_KINDS = ("merged",)
+expect = tests/test_analysis_quality_20261221.py::test_a_repair_move_out_of_an_event_rewrites_the_survivors_brief
+
+[M2283 membership: a merge rewrites the brief at once, no cooldown]
+file = src/radar/analyst.py
+find = return None if gen and now_iso and _hours(gen, now_iso) < cooldown_h else "membership"
+replace = return "membership"
+expect = tests/test_analysis_quality_20261221.py::test_a_merge_after_the_brief_rewrites_it_after_the_cooldown
+
+[M2284 membership: a merge from before the brief rewrites it (a wave on deploy)]
+file = src/radar/analyst.py
+find = if moved and (not gen or _hours(gen, moved) > 0):
+replace = if moved:
+expect = tests/test_analysis_quality_20261221.py::test_a_brief_from_before_the_rule_with_no_later_merge_is_not_rewritten
+
+[M2285 an exploited CVE-less flaw from several sources stays held]
+file = src/radar/notify.py
+find = int(v.get("independent_sources") or 0) >= Limits.NOTIFY_NO_CVE_MIN_SOURCES
+replace = False
+expect = tests/test_notice_gate_20261221_holds.py::test_an_exploited_flaw_without_a_cve_goes_out_saying_it_has_none
+
+[M2286 an agency-confirmed CVE-less advisory stays held]
+file = src/radar/notify.py
+find = or v.get("level") in CONFIRMED
+replace = or False
+expect = tests/test_notice_gate_20261221_holds.py::test_an_exploited_flaw_without_a_cve_goes_out_saying_it_has_none
+
+[M2287 a catalog announcement without a CVE goes out]
+file = src/radar/notify.py
+find = or LIST_ANNOUNCE_RE.search(v.get("title") or "")
+replace = or False
+expect = tests/test_notice_gate_20261221_holds.py::test_a_catalog_announcement_or_an_unexploited_flaw_without_a_cve_stays_held_and_says_so
+
+[M2288 an unexploited CVE-less flaw goes out]
+file = src/radar/notify.py
+find = v.get("exploitation") not in ("reported", "confirmed") or
+replace = False or
+expect = tests/test_notice_gate_20261221_holds.py::test_a_catalog_announcement_or_an_unexploited_flaw_without_a_cve_stays_held_and_says_so
+
+[M2289 a day-only first report is held for ever again]
+file = src/radar/notify.py
+find = if not waited(v, now):
+replace = if True:
+expect = tests/test_notice_gate_20261221_holds.py::test_a_day_only_first_report_is_held_for_a_bounded_time_then_sent_saying_so
+
+[M2290 a day-only first report is not held at all]
+file = src/radar/notify.py
+find = t - at >= timedelta(hours=Limits.NOTIFY_HOLD_MAX_HOURS)
+replace = True
+expect = tests/test_notice_gate_20261221_holds.py::test_a_day_only_first_report_is_held_for_a_bounded_time_then_sent_saying_so
+
+[M2291 a held P0 is silent on its event's status row]
+file = src/radar/notify_station.py
+find = events[v["event_id"]].setdefault("held_by", {})[s.id] = sorted(p["error"] for p in probs)
+replace = pass
+expect = tests/test_notice_gate_20261221_holds.py::test_a_catalog_announcement_or_an_unexploited_flaw_without_a_cve_stays_held_and_says_so
+
+[M2292 pending counts messages the subscription never wants]
+file = src/radar/notify_station.py
+find = site_url) if notify.wanted(s.filters, m)]:
+replace = site_url)]:
+expect = tests/test_notice_gate_20261221_holds.py::test_an_alarm_only_dm_is_not_shown_pending_for_messages_it_never_wants
+
+[M2293 process: every anomaly row logs the alarm line again, repeats included]
+file = src/radar/handlers.py
+find = loud = anomaly.record(_store, res.anomalies, now)
+replace = loud = anomaly.record(_store, res.anomalies, now) or res.anomalies
+expect = tests/test_station_wiring_20261221.py::test_a_repeat_anomaly_is_kept_on_ops_and_logs_no_alarm_line
+
+[M2294 publish: a dead source is never announced (the SourceDead alarm counts nothing)]
+file = src/radar/handlers.py
+find = for r in publish.announce_dead(_store, now):
+replace = for r in []:
+expect = tests/test_station_wiring_20261221.py::test_publish_announces_a_dead_source_once_per_failure_streak
+
+[M2295 analyze: a stored card is never re-graded by the current grader]
+file = src/radar/handlers.py
+find = (new := analyst.regrade(ev.analysis, _evidence(ev))) != ev.analysis:
+replace = (new := ev.analysis) != ev.analysis:
+expect = tests/test_station_wiring_20261221.py::test_a_current_card_is_regraded_without_a_model_call_and_written_only_when_it_differs
+
+[M2296 analyze: a re-graded card is not republished]
+file = src/radar/handlers.py
+find = | set(judged) | set(regraded))
+replace = | set(judged))
+expect = tests/test_station_wiring_20261221.py::test_a_current_card_is_regraded_without_a_model_call_and_written_only_when_it_differs
+
+[M2297 respond: the requirement pack is never listed (no oldest-first queue, no status row)]
+file = src/radar/handlers.py
+find = budget.pack = aws.requirement_pack(led.get("requirement_pack"))
+replace = budget.pack = None
+expect = tests/test_respond_ledger_20261221_wiring.py::test_a_full_pack_is_a_status_row_and_the_slot_goes_out_when_one_frees
+
+[M2298 infra: a dead source raises no alarm]
+file = infra/stack.py
+find = alarm("SourceDead", "a source has failed every run for 7 days (see #/ops)",
+replace = (lambda *a: None)("SourceDead", "a source has failed every run for 7 days (see #/ops)",
+expect = tests/test_infra_health_20261221.py::test_a_dead_source_pages_from_the_publish_log
+
+[M2299 event page: a held P0 reads as the per-cycle cap again]
+file = src/radar/decisions.py
+find = if out["gate"] == "B_NOTIFY_PENDING" and e and e.get("held_by"):
+replace = if False:
+expect = tests/test_held_notice_row_20261221.py::test_a_held_p0_says_it_is_held_and_by_which_rule_not_the_cap
+
+[M2300 notice gate: the CVE-less relief is on without the owner's decision]
+file = src/radar/notify.py
+find = if not Limits.NOTIFY_NO_CVE_RELIEF:
+replace = if False:
+expect = tests/test_notice_gate_20261221_holds.py::test_switched_off_an_exploited_flaw_without_a_cve_stays_held_as_on_11_19
+
+[M2301 notice gate: the day-only hold is bounded without the owner's decision]
+file = src/radar/notify.py
+find = if not Limits.NOTIFY_DAY_ONLY_HOLD_BOUNDED:
+replace = if False:
+expect = tests/test_notice_gate_20261221_holds.py::test_switched_off_a_day_only_first_report_stays_held_past_the_bound_as_on_11_19
+
+[M2302 attacktx: a huge receipt read from the chain is stored whole]
+file = src/radar/attacktx.py
+find = done[h] = {"chain": ch, "t": ts, "receipt": compact(kept) or kept}
+replace = done[h] = {"chain": ch, "t": ts, "receipt": kept}
+expect = tests/test_attacktx_bound_20261221.py::test_a_receipt_read_over_the_bound_is_stored_compacted
+
+[M2303 attacktx: a huge receipt stored before the bound stays as it is]
+file = src/radar/attacktx.py
+find = if d.get("receipt") and (small := compact(d["receipt"])) is not None:
+replace = if False and (small := compact(d["receipt"])) is not None:
+expect = tests/test_attacktx_bound_20261221.py::test_the_station_compacts_a_stored_huge_receipt_without_a_call_and_writes_the_row
+
+[M2304 attacktx: a compacted case is not written (its page did not change)]
+file = src/radar/attacktx.py
+find = d["receipt"], case["dirty"] = small, True
+replace = d["receipt"] = small
+expect = tests/test_attacktx_bound_20261221.py::test_the_station_compacts_a_stored_huge_receipt_without_a_call_and_writes_the_row
+
+[M2305 attacktx: no receipt is ever compacted, whatever its size]
+file = src/radar/attacktx.py
+find = if logs is None or len(json.dumps(logs, separators=(",", ":"))) <= Limits.ATTACKTX_LOGS_MAX_BYTES:
+replace = if True:
+expect = tests/test_attacktx_bound_20261221.py::test_a_huge_receipt_keeps_what_the_breakdown_reads_and_the_section_is_unchanged
+
+[M2306 attacktx: a compacted receipt keeps every token (unbounded)]
+file = src/radar/attacktx.py
+find = for tok, c, g, lo in rows[: Limits.ATTACKTX_SUMMARY_TOKENS]}
+replace = for tok, c, g, lo in rows}
+expect = tests/test_attacktx_bound_20261221.py::test_the_kept_tokens_are_capped_most_moved_first
+
+[M2314 recompute: the rule that made an event P0 is not recorded]
+file = src/radar/pipeline.py
+find = P0_PATH[ev.event_id] = _p0_path(ev.domain, items, groups, exploitation, ev.title)
+replace = pass
+expect = tests/test_pipeline_second_pass_20261221.py::test_the_rule_that_made_it_p0_is_written_on_the_change_and_named_in_the_notice
+
+[M2315 timeline: the change to P0 does not carry its rule]
+file = src/radar/pipeline.py
+find = **({"path": path} if kind == "severity_change" and b == "P0" and path else {}), **mark})
+replace = **mark})
+expect = tests/test_pipeline_second_pass_20261221.py::test_the_rule_that_made_it_p0_is_written_on_the_change_and_named_in_the_notice
+
+[M2316 verify_onchain: a change proven on chain is not marked (G11 holds it as a recompute)]
+file = src/radar/pipeline.py
+find = _timeline_diff(before, after, timeutil.iso(now), None, by="onchain")
+replace = _timeline_diff(before, after, timeutil.iso(now), None)
+expect = tests/test_pipeline_second_pass_20261221.py::test_verify_onchain_writes_the_onchain_mark
+
+[M2317 publish: the station marks on timeline entries reach the page (schema: additionalProperties false)]
+file = src/radar/publish.py
+find = "timeline": [{k: t.get(k) for k in TIMELINE_KEYS} for t in ev.timeline], "amount_history": ev.amount_history,
+replace = "timeline": ev.timeline, "amount_history": ev.amount_history,
+expect = tests/test_pipeline_second_pass_20261221.py::test_a_p2_event_writes_no_path_and_the_page_timeline_keeps_its_schema
+
+[M2318 notify station: the view does not carry the path the pipeline wrote]
+file = src/radar/notify_station.py
+find = "p0_path": notify.p0_path_of(e.timeline)})
+replace = "p0_path": None})
+expect = tests/test_pipeline_second_pass_20261221.py::test_the_station_view_carries_the_path_written_on_the_change
+
+[M2319 amounts: 「Hacker Moves $63 Million in Stolen Ether」 is a loss again (「in stolen」 wins over the move)]
+file = src/radar/signals.py
+find = own = "loss" if _STOLEN_AFTER.match(c, b) and not _ATTACKER_MOVES.search(c, lo, hi) \
+replace = own = "loss" if _STOLEN_AFTER.match(c, b) \
+expect = tests/test_pipeline_second_pass_20261221.py::test_an_attacker_moving_funds_states_no_loss
+
+[M2330 amounts: an attacker "splitting" / "shifting" funds is a loss again]
+file = src/radar/signals.py
+find = r"|launder\w*|sells?|sold|swap\w*|shift\w*|split\w*)\b"
+replace = r"|launder\w*|sells?|sold|swap\w*)\b"
+expect = tests/test_pipeline_second_pass_20261221.py::test_an_attacker_moving_funds_states_no_loss
+
+[M2331 moves: a repair rebuilds keys with indexed_keys again (a side story's amount comes back)]
+file = src/radar/moves.py
+find = return sorted({k for i in items for k in pipeline._lent_keys(i, ev, items)})
+replace = return sorted({k for i in items for k in pipeline.indexed_keys(i)})
+expect = tests/test_pipeline_second_pass_20261221.py::test_a_repair_rebuilds_keys_with_the_attach_rules
+
+[M2332 title: a one-word catalog entry (「Exploit」) titles its event again]
+file = src/radar/pipeline.py
+find = if _bare_listing(best):
+replace = if False:
+expect = tests/test_pipeline_second_pass_20261221.py::test_an_event_is_never_titled_by_a_one_word_catalog_entry
+
+[M2333 registry: a retired generated feed (doonsec) is fetched again]
+file = src/radar/registry.py
+find = enabled=gone is None)
+replace = enabled=True)
+expect = tests/test_feed_registry_20261221.py::test_doonsec_is_retired_with_its_date_and_reason_and_the_relay_refuses_its_host
+
+[M2334 registry: bitcoinmagazine is read from its old feed URL (redirected to http, refused)]
+file = src/radar/registry_feeds.py
+find = 'feed', 'https://bitcoinmagazine.com/feed', 15),
+replace = 'feed', 'https://bitcoinmagazine.com/.rss/full/', 15),
+expect = tests/test_feed_registry_20261221.py::test_bitcoinmagazine_is_read_from_its_https_feed
+
+[M2335 amounts: 「$137M in Stolen Binance ETH Moves」 (a move in the passive) is a loss again]
+file = src/radar/signals.py
+find = r"\b(?:mov(?:e|es|ed|ing)|shift\w*)\b|\bmov(?:e|es|ed)\s+from\b[^.;:]{0,30}?\bhack",
+replace = r"\bNEVER_A_MOVE\b",
+expect = tests/test_pipeline_second_pass_20261221.py::test_an_attacker_moving_funds_states_no_loss
+
+[M2336 amounts: 「North Korean Hackers Lose $122 Million」 is the victim's loss again]
+file = src/radar/signals.py
+find = (?:just\s+)?(?:lost|lose|loses|losing)\b"
+replace = (?:just\s+)?(?:lost|loses|losing)\b"
+expect = tests/test_pipeline_second_pass_20261221.py::test_an_attacker_moving_funds_states_no_loss
+
+[M2340 renormalize --event: a repair that makes the event P0 is written]
+file = scripts/renormalize.py
+find = if after.severity == "P0":
+replace = if False:
+expect = tests/test_renormalize_event_20261222.py::test_a_repair_that_would_make_the_event_p0_is_refused
+
+[M2341 renormalize --event: an event someone was told about is repaired anyway]
+file = scripts/renormalize.py
+find = elif notice_rows:
+replace = elif False:
+expect = tests/test_renormalize_event_20261222.py::test_an_event_someone_was_told_about_is_refused_and_nothing_is_written
+
+[M2342 renormalize --event: the report keeps the eventful mark it was stored with]
+file = scripts/renormalize.py
+find = p.signals, p.eventful = dict(new.signals), new.eventful
+replace = p.signals, p.eventful = dict(new.signals), old.eventful
+expect = tests/test_renormalize_event_20261222.py::test_the_exploit_listing_is_re_marked_context_and_the_dry_run_shows_it_stays_p1
+
+[M2343 renormalize --event: any capture is taken, not the one whose text is the stored one]
+file = scripts/renormalize.py
+find = if new.text == old.text and r.title[:300] == old.title:
+replace = if True:
+expect = tests/test_renormalize_event_20261222.py::test_the_exploit_listing_is_re_marked_context_and_the_dry_run_shows_it_stays_p1
+
+[M2344 renormalize --event: a notice check that could not run reads as 「nobody was told」]
+file = scripts/renormalize.py
+find = if not subs:
+replace = if False:
+expect = tests/test_renormalize_event_20261222.py::test_the_notice_check_that_cannot_run_is_not_read_as_nobody_was_told
+
+[M2345 renormalize --event: a refused plan is written]
+file = scripts/renormalize.py
+find = if not plan["writes"]:      # refused, or no report's marks change
+replace = if False:
+expect = tests/test_renormalize_event_20261222.py::test_an_event_someone_was_told_about_is_refused_and_nothing_is_written
+
+[M2346 notify: every thread tells its event's story]
+file = src/radar/notify.py
+find = return any(n in title or any(n in m or m in n for m in now) for n in names)
+replace = return True
+expect = tests/test_notify_story_thread_20261222.py::test_a_carried_thread_of_another_story_is_let_go_once_and_the_update_opens_a_thread_of_its_own
+
+[M2347 notify: the story a row recorded is not read]
+file = src/radar/notify.py
+find = names = (row.get("story") or {}).get("names") or []
+replace = names = []
+expect = tests/test_notify_story_thread_20261222.py::test_a_carried_thread_of_another_story_is_let_go_once_and_the_update_opens_a_thread_of_its_own
+
+[M2348 notify station: an update replies in a thread of another story]
+file = src/radar/notify_station.py
+find = if mine.get("thread") and not notify.thread_tells(mine, v):
+replace = if False:
+expect = tests/test_notify_story_thread_20261222.py::test_a_carried_thread_of_another_story_is_let_go_once_and_the_update_opens_a_thread_of_its_own
+
+[M2349 notify station: a sent P0 does not record what it was about]
+file = src/radar/notify_station.py
+find = mine = {**mine, "rendered": notify.rendered(m), "sent_at": nowi, "story": notify.story(v)}
+replace = mine = {**mine, "rendered": notify.rendered(m), "sent_at": nowi}
+expect = tests/test_notify_story_thread_20261222.py::test_a_sent_notice_records_the_story_it_was_about
+
+[M2350 notify station: a carried row forgets the story its thread tells]
+file = src/radar/notify_station.py
+find = surv = {**surv, "story": was.get("story") or {"e": eid, "names": []}}
+replace = surv = dict(surv)
+expect = tests/test_notify_story_thread_20261222.py::test_a_carried_thread_of_another_story_is_let_go_once_and_the_update_opens_a_thread_of_its_own
+
+[M2351 notify station: another story's notice is edited in place]
+file = src/radar/notify_station.py
+find = if row.get("detached") or not notify.thread_tells(row, by_id[keys_[k]]):
+replace = if row.get("detached"):
+expect = tests/test_notify_story_thread_20261222.py::test_a_notice_of_another_story_is_not_edited_in_place
+
+[M2352 notify: a detached row keeps the old thread]
+file = src/radar/notify.py
+find = return {**{k: x for k, x in row.items() if k not in ("thread", "story")}, "thread": None,
+replace = return {**{k: x for k, x in row.items() if k not in ("story",)}, "thread": row.get("thread"),
+expect = tests/test_notify_story_thread_20261222.py::test_a_carried_thread_of_another_story_is_let_go_once_and_the_update_opens_a_thread_of_its_own
+
+[M2353 moves.detach_thread: a thread no merge carried is let go]
+file = src/radar/moves.py
+find = if (store.get_source_state(removals.REMOVED_KEY).get(carried_from) or {}).get("to") != event_id:
+replace = if False:
+expect = tests/test_notify_story_thread_20261222.py::test_the_live_row_cannot_tell_its_story_so_the_repair_lets_its_carried_thread_go
+
+[M2354 moves.detach_thread: a thread other than the absorbed notice's is let go]
+file = src/radar/moves.py
+find = if (old or {}).get("thread") != row["thread"]:
+replace = if False:
+expect = tests/test_notify_story_thread_20261222.py::test_the_live_row_cannot_tell_its_story_so_the_repair_lets_its_carried_thread_go
+
+[M2355 moves.detach_thread: a dry run writes]
+file = src/radar/moves.py
+find = if apply:
+replace = if True:
+expect = tests/test_notify_story_thread_20261222.py::test_the_live_row_cannot_tell_its_story_so_the_repair_lets_its_carried_thread_go
+
+[M2356 amounts: a figure the report gives another victim is this event's loss again]
+file = src/radar/pipeline.py
+find = if kind == "loss" and _elsewhere(p["value"], it, own):
+replace = if False:
+expect = tests/test_other_victim_loss_20261222.py::test_the_figure_of_the_theft_a_headline_dates_itself_by_is_not_its_events_loss
+
+[M2357 amounts: a victim the event's headlines are about counts as another victim]
+file = src/radar/pipeline.py
+find = if who and not who & own and abs(x - v) <= Limits.AMOUNT_ATTRIBUTED_RATIO * max(x, v):
+replace = if who and abs(x - v) <= Limits.AMOUNT_ATTRIBUTED_RATIO * max(x, v):
+expect = tests/test_other_victim_loss_20261222.py::test_an_event_whose_headlines_are_about_that_victim_keeps_the_figure
+
+[M2358 amounts: a headline's comparison names its subject]
+file = src/radar/pipeline.py
+find = out |= keys.entity_tokens(signals.without_attributions(it.title or ""))
+replace = out |= keys.entity_tokens(it.title or "")
+expect = tests/test_other_victim_loss_20261222.py::test_a_story_told_after_another_victims_theft_is_not_that_theft
+
+[M2359 signals: the figure's unit is read as its victim (「$40 million hack」)]
+file = src/radar/signals.py
+find = r"(?P<name>(?:(?!(?:billion|million|bn|mn|crypto)\b)[A-Za-z][\w.'’-]*\s+){1,3}?)(?:crypto\s+)?"
+replace = r"(?P<name>(?:[A-Za-z][\w.'’-]*\s+){1,3}?)(?:crypto\s+)?"
+expect = tests/test_other_victim_loss_20261222.py::test_the_wordings_that_give_a_figure_to_a_named_victim
+
+[M2360 signals: 「more than $303,000 in … Exploit」 reads as a comparison]
+file = src/radar/signals.py
+find = r"\b(?:after|following|since|surpassing|eclipsing|in\s+the\s+wake\s+of|on\s+the\s+heels\s+of)\s+"
+replace = r"\b(?:after|following|since|than|surpassing|eclipsing|in\s+the\s+wake\s+of|on\s+the\s+heels\s+of)\s+"
+expect = tests/test_other_victim_loss_20261222.py::test_the_wordings_that_give_a_figure_to_a_named_victim
+
+[M2361 signals: 「继 Bybit 被盗 14 亿美元之后」 is not read]
+file = src/radar/signals.py
+find = r"继\s*(?P<name>
+replace = r"继NEVER\s*(?P<name>
+expect = tests/test_other_victim_loss_20261222.py::test_the_wordings_that_give_a_figure_to_a_named_victim
+
+[M2362 registry: OpenZeppelin is read from the blog feed that redirects to its news page]
+file = src/radar/registry_feeds.py
+find = 'feed', 'https://www.openzeppelin.com/news/rss.xml', 15),
+replace = 'feed', 'https://blog.openzeppelin.com/rss.xml', 15),
+expect = tests/test_feed_probes_20261222.py::test_openzeppelin_is_read_from_the_feed_its_news_page_names_with_the_parser_it_has
+
+[M2363 registry: a retired exchange board is fetched again]
+file = src/radar/registry.py
+find = enabled=row[0] not in RETIRED_FEEDS, notes=RETIRED_FEEDS.get(row[0], "")) for row in EXCHANGES),
+replace = enabled=True, notes="") for row in EXCHANGES),
+expect = tests/test_feed_probes_20261222.py::test_the_three_refused_feeds_are_retired_with_date_and_evidence_and_are_never_fetched
+

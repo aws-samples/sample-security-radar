@@ -102,7 +102,7 @@ ACTIONS: tuple[Action, ...] = (
                Gate("U_FINDING_SUBMITTED", "has_new_location", "not_fire", "定位行都已提交过 finding（uid 幂等）",
                     "有还没在该渠道提交过的定位行"),),
            "OCSF 2002 finding 已提交（精确到文件行）"),
-    Action("cn_scan", "CreateCodeScan 环境扫描（约 $450/次）", "continuum", "channel", True, "respond",
+    Action("cn_scan", "CreateCodeScan 环境扫描（按命中计费，约 $10/次）", "continuum", "channel", True, "respond",
            ("request_scan", "request_scan_gh", "request_scan_gl"), RESPOND_PRE, (
                CHANNEL_NOT_WIRED,
                Gate("S_NOTHING_WAITING", "findings_waiting", "not_fire",
@@ -373,6 +373,11 @@ def _waf_row(ev: dict[str, Any], mled: dict[str, Any], now: datetime) -> dict[st
     return _observed(decide("waf_stage", facts, at=mled.get("run_at")))
 
 
+# the send gate's hold codes (notify.HOLD_CODES) as the event page says them; an unknown code is shown as it is
+HOLD_TEXT: dict[str, str] = {"first_report_day_only": "首报只给日期", "no_cve": "尚无 CVE 编号",
+                             "old_story_not_new": "旧事件，没有新报道把它升为 P0"}
+
+
 def _notify_row(ev: dict[str, Any], status: dict[str, Any], now: datetime) -> dict[str, Any]:
     """From the Notify station's own record (__notify_status__.events, written every run for each event it considered):
     the subscriptions' filters live in the secret, so only the station can say which subscription matched."""
@@ -388,6 +393,12 @@ def _notify_row(ev: dict[str, Any], status: dict[str, Any], now: datetime) -> di
              "cap_clear": not (e and e.get("pending"))}
     at = status.get("at")
     out = decide("notify", facts, at=at)
+    if out["gate"] == "B_NOTIFY_PENDING" and e and e.get("held_by"):
+        # a P0 the send gate HOLDS is pending too, but not for the per-cycle cap the gate's text names (live 12-21: a held
+        # P0 read 「每订阅每轮 ≤ N 条」 on its page). Say the hold and its rule; subscription ids stay off the public page
+        codes = sorted({c for cs in e["held_by"].values() for c in cs})
+        said = "、".join(HOLD_TEXT.get(str(c), str(c)) for c in codes)
+        return {**out, "reason": f"推送闸门暂扣（{said}；{len(e['held_by'])} 个订阅），条件满足后自动发出"}
     if out["outcome"] != "fire":
         return out
     if e and e.get("failed"):

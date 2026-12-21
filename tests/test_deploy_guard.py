@@ -129,3 +129,14 @@ def test_every_function_carries_the_deployed_commit_and_verify_checks_it():
     assert '"RADAR_COMMIT": self.node.try_get_context("commit") or "unknown"' in stack
     assert '-c "commit=$(git rev-parse --short HEAD)"' in (ROOT / "scripts" / "deploy-all.sh").read_text()
     assert "deployed commit is HEAD" in (ROOT / "scripts" / "verify.sh").read_text()
+
+
+def test_github_ci_checks_out_full_history_for_the_floor_test():
+    """2026-12-08: every GitHub Actions run since v1.6.35 failed the floor test with minimum_commit_unknown — the
+    default depth-1 checkout has no 620b1f5. GitLab CI clones deeper, so the gate that counted stayed green."""
+    import re
+    wf = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    start = wf.index("\n  python:\n")
+    nxt = re.search(r"\n  [\w-]+:\n", wf[start + 1:])
+    python_job = wf[start:start + 1 + nxt.start()] if nxt else wf[start:]
+    assert re.search(r"actions/checkout@\S+.*\n(?:\s+#.*\n)*\s+with: \{ fetch-depth: 0 \}", python_job), python_job

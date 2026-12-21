@@ -10,16 +10,16 @@ pack=$(out RequirementPackId 2>/dev/null || true); space=$(out AgentSpaceId 2>/d
 # boto3 from the locked project environment. Never put a comment before the arguments / heredoc on this line: bash
 # reads the rest as a comment and runs the Python below as shell (GitHub issue #13; tests/test_destroy_stage.py).
 uv run -q python -I - "$name" "$pack" "$space" <<'PY'
-import sys, boto3
+import os, sys, boto3
 name, pack, space = sys.argv[1], sys.argv[2], sys.argv[3]
 if space:  # code reviews created by the Lambda live inside the CFN agent space
-    sa = boto3.client("securityagent", region_name="ap-northeast-1")
+    sa = boto3.client("securityagent", region_name=os.environ["RADAR_REGION"])
     ids = [c["codeReviewId"] for c in sa.list_code_reviews(agentSpaceId=space).get("codeReviewSummaries", [])]
     if ids:
         sa.batch_delete_code_reviews(agentSpaceId=space, codeReviewIds=ids)
         print(f"deleted {len(ids)} code reviews")
 if pack:  # the pack is a CFN resource but its rules were added by the Lambda; CFN cannot delete a non-empty pack
-    sa = boto3.client("securityagent", region_name="ap-northeast-1")
+    sa = boto3.client("securityagent", region_name=os.environ["RADAR_REGION"])
     names = [r["name"] for r in sa.list_security_requirements(packId=pack).get("securityRequirementSummaries", [])]
     if names:
         sa.batch_delete_security_requirements(packId=pack, securityRequirementNames=names)

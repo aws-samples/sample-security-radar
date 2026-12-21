@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -35,6 +36,8 @@ from radar import (
 )
 from radar.limits import Limits
 from radar.model import SEVERITY_ORDER
+
+log = logging.getLogger(__name__)
 
 STATE_PREFIX = "__notify__#"
 STATUS_KEY = "__notify_status__"
@@ -78,12 +81,21 @@ def views(store: Any, now: datetime) -> tuple[list[dict[str, Any]], list[str]]:
                                    # AWS's own fix status, one line (radar.awsfix: public data, AWS's own page)
                                    "aws_fix_line": (af := (awsfix.for_event(e.cves, aws) or {}) if e.domain == "vuln"
                                                     else {}).get("line"),
-                                   "aws_fix_url": af.get("url") if af.get("line") else None})
+                                   "aws_fix_url": af.get("url") if af.get("line") else None,
+                                   # the rule that made it P0, as the pipeline wrote it on that change (station only)
+                                   "p0_path": notify.p0_path_of(e.timeline)})
         prs = [i["pr_url"] for i in (resp or {}).get("issues") or [] if i.get("pr_url")]
         v = notify.view(row, bool((mit.get(e.event_id) or {}).get("plans")), prs)
         # when the event became what it is now (Event.escalated_at): the push latency is measured from there — an event
         # first reported days ago and raised to P0 an hour ago was pushed an hour late, not days late
         v["became_at"] = max(e.first_seen or "", e.escalated_at or "")
+        v["why_now"] = notify.why_now(e.timeline, e.first_seen, v.get("p0_path"), e.domain)
+        if e.severity == "P0":     # gate G11: an old story made P0 by a merge / repair / recompute is not announced
+            ids = notify.evidence_to_read(e.timeline, e.first_seen, e.domain)
+            change = next((t for t in reversed(e.timeline) if t.get("kind") == "severity_change" and t.get("to") == "P0"), {})
+            ev_ok = {i.item_id: notify.fresh_evidence(i.published_at, i.signals, change.get("at"))
+                     for i in (store.get_items(ids) if ids else [])}
+            v["p0_cause"] = notify.p0_cause(e.timeline, e.first_seen, e.domain, ev_ok)
         out.append(v)
     return out, held
 
@@ -101,6 +113,25 @@ def moved(store: Any, now: datetime) -> dict[str, str | None]:
         while to in led and store.get_event(to) is None and hops < 5:     # a successor that was merged away in turn
             to, hops = led[to].get("to"), hops + 1
         out[eid] = to if to and store.get_event(to) is not None else None
+    return out
+
+
+def enrich(store: Any, ledger: list[dict[str, Any]], seen: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ledger as gate G3 reads it. A row written before decision 2026-12-21 has no domain (`d`), and a theft's row
+    then often no names either (live: the 12-01 theft notice was recorded `names: []`, so the same theft on 12-21 matched
+    nothing). Such a row WITHOUT CVEs (a vulnerability row has one — gate G10) takes the domain and victim names its event
+    has now, when the event still exists; nothing is written back. A row whose event is gone keeps what it recorded: its
+    CVEs (any age) and its names (72 h). `seen`: event id → Event | None, shared by the subscriptions of one run."""
+    out = []
+    for r in ledger:
+        if "d" in r or r.get("cves") or not r.get("e"):
+            out.append(r)
+            continue
+        if r["e"] not in seen:
+            seen[r["e"]] = store.get_event(r["e"])
+        e = seen[r["e"]]
+        out.append(r if e is None else {**r, "d": e.domain, "names": sorted(
+            {*(r.get("names") or []), *(n.lower() for n in e.entities if len(n) >= 3)})[:20]})
     return out
 
 
@@ -122,9 +153,13 @@ def follow(store: Any, cfg: dict[str, Any], s: Any, vs: list[dict[str, Any]], si
         if "p0" not in (row.get("keys") or []) or not row.get("thread") or row.get("gone") or \
                 (row.get("sent_at") or "") < since:
             continue
+        # a thread let go (notify.detach) or telling another story: its notice is not this event's to edit
+        if row.get("detached") or not notify.thread_tells(row, by_id[keys_[k]]):
+            continue
         if _out_of_budget(sent_n + replies, time_left):
             break
-        v = notify.for_subscriber(s, by_id[keys_[k]])
+        # an edit of a notice already out is not a new announcement: G11 (old story) does not apply to it
+        v = {**notify.for_subscriber(s, by_id[keys_[k]]), "p0_cause": None}
         m = next((x for x in notify.plan(v, {}, site_url) if x["key"] == "p0"), None)
         if m is None:
             continue
@@ -250,6 +285,7 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
     # R4.4: today's digest, once per opted-in subscription (notify.wants_digest); None ⇒ nothing to send today
     dmsg = notify.digest_message(store.get_source_state(digest.KEY), digest.day_key(now), site_url)
     cache: dict[str, Any] = {}    # per-run adapter cache (one Lark tenant token per run)
+    events_seen: dict[str, Any] = {}   # enrich's per-run cache: ledger event id → its event (or None)
     pushed: list[list[Any]] = []  # latency samples of this run's P0 pushes
     for s in active:
         baseline = s.id not in based
@@ -259,6 +295,17 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
             ko = state_key(eid, s.id)
             was = old_rows.get(ko) or {}
             m = correction(eid, to, titles.get(to or ""), site_url)
+            if was.get("gone") and to and "p0" in (was.get("keys") or []):
+                # its notice was deleted in the channel by hand: no correction under it, and the story it told is not
+                # told again under the survivor's id (decision 2026-12-21) — the survivor is marked told and gone too,
+                # without the thread (nothing may reply under a deleted message) or the standing (no updates follow)
+                ks = state_key(to, s.id)
+                surv = rows.get(ks) or store.get_source_state(ks) or {}
+                if "p0" not in (surv.get("keys") or []):
+                    surv = {**notify.record(surv, "p0", None), "gone": True}
+                    store.put_source_state(ks, surv)
+                    rows[ks] = surv
+                continue
             if not was.get("keys") or m["key"] in was["keys"] or was.get("gone"):
                 continue      # never told about it, already corrected, or its notice was deleted in the channel by hand
             if to and "p0" in was["keys"]:
@@ -269,9 +316,17 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
                     # with what the old notice said about loss and level: the survivor then updates only on a change
                     said = [k for k in was["keys"] if k == notify.STANDING or k.startswith(("loss:", "level:"))]
                     surv = notify.record(surv, "p0", was.get("thread"), said)
+                    # … and the story that thread tells (none recorded: the event it was sent for, no names to judge by)
+                    surv = {**surv, "story": was.get("story") or {"e": eid, "names": []}}
                     store.put_source_state(ks, surv)
                     rows[ks] = surv
+            # a row that recorded `p0` without sending it — a baseline, or a backfill marker (「rule change backfill, not
+            # pushed」, no thread, no sent_at): it keeps the survivor quiet (above), but there is no notice to correct,
+            # and a correction would be the first message this subscriber ever got about the story
+            quiet = "p0" in (was.get("keys") or []) and not was.get("thread") and not was.get("sent_at")
             if not notify.wanted(s.filters, m):             # recorded as handled: not re-checked every run
+                quiet = True       # (not sent either: the subscription does not take this kind)
+            if quiet:
                 store.put_source_state(ko, notify.record(was, m["key"], was.get("thread")))
                 continue
             stopped = _out_of_budget(sent_n, time_left)
@@ -287,7 +342,8 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
         kl = state_key(LEDGER_ID, s.id)
         ledger = list((store.get_source_state(kl) or {}).get("rows") or [])
         since = timeutil.iso(now - timedelta(hours=Limits.NOTIFY_P0_DEDUP_HOURS))
-        recent = [r for r in ledger if (r.get("at") or "") >= since]
+        recent = [r for r in ledger if (r.get("at") or "") >= since]     # the window the edit path (follow) reads
+        told: list[dict[str, Any]] | None = None     # the ledger as gate G3 reads it (enrich), built on the first P0
         for v in ([] if err or stopped else hits[s.id]):
             k = state_key(v["event_id"], s.id)
             mine = rows.get(k) or {}
@@ -312,7 +368,9 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
                 # the send gate (notify.gate): a notice that fails any rule is not sent, never retried, and named on
                 # #/ops — "blocked" must look unlike "sent" (degradation leaves a trace). No `also`: a blocked P0
                 # opens no thread, so no update can follow it
-                if probs := notify.gate(m, v, site_url, recent):
+                if m["key"] == "p0" and told is None:     # once per subscription, only when a P0 is about to go out
+                    told = enrich(store, ledger, events_seen)
+                if probs := notify.gate(m, v, site_url, told or [], nowi):
                     hold = notify.held(probs)
                     if not hold:       # a held notice is NOT recorded: next run checks it again and sends once it passes
                         mine = notify.record(mine, m["key"], None)
@@ -320,7 +378,16 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
                         after[k] = mine
                     blocked.append({"subscription": s.id, "event_id": v["event_id"], "key": m["key"],
                                     "problems": probs[:3], **({"held": True} if hold else {})})
+                    if hold:   # a held P0 is never silent: its event's status row names who holds it and why, uncut
+                        events[v["event_id"]].setdefault("held_by", {})[s.id] = sorted(p["error"] for p in probs)
                     continue
+                if mine.get("thread") and not notify.thread_tells(mine, v):
+                    # the thread tells another story (a merge carried it here): open a new one — said once, on the row
+                    log.warning(json.dumps({"station": "notify", "degraded": "thread_of_another_story",
+                                            "event_id": v["event_id"], "subscription": s.id, "key": m["key"],
+                                            "story": mine.get("story")}, ensure_ascii=False))
+                    mine = notify.detach(mine, v, nowi, "another_story")
+                    store.put_source_state(k, mine)
                 try:
                     thread = senders[s.channel](cfg, s, {**m, "view": v}, mine.get("thread"), cache)
                 # urllib errors are OSError; in-band API errors ValueError; a refused redirect (a webhook answering
@@ -331,13 +398,16 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
                     break
                 mine = notify.record(mine, m["key"], thread, m.get("also"))
                 if m["key"] == "p0":    # what it said (a later change edits it) and whether it already said "exploited"
-                    mine = {**mine, "rendered": notify.rendered(m), "sent_at": nowi}
+                    # … and what it was about: a thread is tied to the story it was sent for (notify.thread_tells)
+                    mine = {**mine, "rendered": notify.rendered(m), "sent_at": nowi, "story": notify.story(v)}
                     if notify.exploited_reply(v, "") is not None:
                         mine = notify.record(mine, "exploited", None)
                 store.put_source_state(k, mine)   # right after the send: at most once, even if the run dies next
                 if m["key"] == "p0":   # gate G3's memory: CVEs and victim names of what this subscription announced
                     recent.append(notify.ledger_entry(v, nowi))
-                    ledger = [*recent, *(r for r in ledger if r not in recent)][-Limits.NOTIFY_P0_LEDGER_MAX:]
+                    entry = recent[-1]
+                    # stored as read plus this send: an old row is never rewritten with what its event says today
+                    ledger, told = notify.ledger_add(ledger, entry), notify.ledger_add(told or [], entry)
                     store.put_source_state(kl, {"rows": ledger})
                 if m["key"] == "p0" and (lag := latency.minutes(v.get("became_at") or v.get("first_seen") or "", now)) is not None:
                     pushed.append(["P0", lag])    # became P0 → this push (roadmap R0.5 / R8.8)
@@ -367,7 +437,9 @@ def run(store: Any, cfg: dict[str, Any], now: datetime, site_url: str,
             row = events[v["event_id"]]
             row["matched"] += 1
             k = state_key(v["event_id"], s.id)
-            if notify.plan(v, after.get(k, rows.get(k) or {}), site_url):
+            # only what this subscription takes (its kinds filter): an alarm-only DM matches every event and wants none
+            # of their messages — counted unfiltered, it showed 16 events 「pending」 for ever (health sweep 2026-12-21)
+            if [m for m in notify.plan(v, after.get(k, rows.get(k) or {}), site_url) if notify.wanted(s.filters, m)]:
                 if err:
                     row["failed"] += 1
                     row.setdefault("errors", []).append(f"{s.id}: {err.get('error')}")

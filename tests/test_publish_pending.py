@@ -35,9 +35,10 @@ def test_a_publish_that_dies_keeps_the_change_list_and_the_next_one_publishes_it
         h.publish_site({"changed": ["ev_0000000000000001"]})
     assert h._store.get_source_state(publish.PENDING_KEY)["ids"] == ["ev_0000000000000001"]
     seen = []
-    monkeypatch.setattr(publish, "build", lambda store, now, changed, **k: seen.append(changed) or real(store, now, changed, **k))
+    monkeypatch.setattr(publish, "build", lambda store, now, changed, **k: seen.append((changed, k.get("queued")))
+                        or real(store, now, changed, **k))
     h.publish_site({"changed": []})
-    assert seen == [{"ev_0000000000000001"}]
+    assert seen == [(set(), {"ev_0000000000000001"})]            # the ledger reaches the build as `queued` (one path)
     assert h._store.get_source_state(publish.PENDING_KEY)["ids"] == []
 
 
@@ -51,3 +52,14 @@ def test_a_full_publish_that_dies_makes_the_next_one_full(h, monkeypatch):
     h.publish_site({"changed": []})
     assert seen == [None]                                          # None = full
     assert not h._store.get_source_state(publish.PENDING_KEY).get("full")
+
+
+def test_a_full_publish_passes_the_queued_ids_to_the_build(h, monkeypatch):
+    """Live 2026-12-03 16:58: the hourly full rebuild cleared the 232 ids a repair had queued and wrote only the listing."""
+    h._store.put_source_state(publish.PENDING_KEY, {"ids": ["ev_0000000000000001"], "at": "2026-11-15T02:30:00Z"})
+    real, seen = publish.build, []
+    monkeypatch.setattr(publish, "build", lambda store, now, changed, **k: seen.append((changed, k.get("queued")))
+                        or real(store, now, changed, **k))
+    h.publish_site({"full": True})
+    assert seen == [(None, {"ev_0000000000000001"})]
+    assert h._store.get_source_state(publish.PENDING_KEY)["ids"] == []

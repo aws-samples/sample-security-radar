@@ -253,7 +253,7 @@
    "url": "https://thehackernews.com/2026/10/arista-warns-of-critical-velocloud-sql.html",
    "title": "Arista Warns of Critical VeloCloud SQL Injection Zero-Day Exploited in Attacks",
    "published_at": "2026-10-22T19:05:17Z",
-   "excerpt": "Attackers are exploiting a zero-day SQL injection flaw in Arista's VeloCloud Orchestrator (VCO), the central management system for VeloCloud SD-WAN networks, the company said in an advisory on Octobe… [facts: October 22; 22]",
+   "excerpt": "Attackers are exploiting a zero-day SQL injection flaw in Arista's VeloCloud Orchestrator (VCO), the central management system for VeloCloud SD-WAN networks, the company said in an advisory on Octobe… [facts: October 22; 22; Attackers are exploiting]",
    "independent_group": 1,
    "signals": {
     "exploited": "yes",
@@ -270,7 +270,7 @@
    "url": "https://www.securityweek.com/attackers-exploit-third-velocloud-orchestrator-zero-day-in-four-months/",
    "title": "Attackers Exploit Third Arista VCO Zero-Day in Four Months",
    "published_at": "2026-10-23T09:58:34Z",
-   "excerpt": "The post Attackers Exploit Third Arista VCO Zero-Day in Four Months appeared first on SecurityWeek .",
+   "excerpt": "The post Attackers Exploit Third Arista VCO Zero-Day in Four Months appeared first on SecurityWeek . [facts: Attackers Exploit]",
    "independent_group": 2,
    "signals": {
     "exploited": "unclear",

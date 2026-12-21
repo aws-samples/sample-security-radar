@@ -280,6 +280,9 @@ def test_a_huge_event_of_distinct_reports_still_fits_the_row(env):
     assert len(got.item_ids) == n                                       # every report still listed
     assert [x["kind"] for x in got.timeline[:2]] == ["created", "level_change"]   # every state change kept
     assert got.timeline[-1]["item_id"] == f"it_{n - 1:06d}" and got.amount_history[0]["value"] == 1e9
+    # the derived stream is compacted, not just compressed: since v1.6.70 zlib alone would make this row fit, and the
+    # compaction exists to bound the event page as well (M408 survived CI 4610928 on exactly that)
+    assert len(got.timeline) < n and len(got.amount_history) < n
 
 
 def test_raw_batches_are_kept_not_expired():

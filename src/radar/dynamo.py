@@ -1,4 +1,5 @@
-"""DynamoDB single-table Store. Values are JSON strings in attribute `d` (no Decimal conversion bugs).
+"""DynamoDB single-table Store. Values are JSON strings in attribute `d` (no Decimal conversion bugs); a large event
+row keeps the same JSON zlib-compressed in `dz` instead (row_doc reads both).
 
   ITEM#<id>  META        item
   EVENT#<id> META        event        gsi1pk="EVENT", gsi1sk=last_updated
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import zlib
 from dataclasses import replace
 from typing import Any
 
@@ -70,6 +72,14 @@ def compact_event(event: Event) -> Event:
     return replace(out, timeline=tl, amount_history=ah)
 
 
+def row_doc(row: dict[str, Any]) -> dict[str, Any]:
+    """The JSON document of a table row: `d` (a string), or `dz` (zlib of it) for a large event row — put_event."""
+    if "dz" in row:
+        z = row["dz"]
+        return json.loads(zlib.decompress(bytes(getattr(z, "value", z))).decode())
+    return json.loads(row["d"])
+
+
 class DynamoStore:
     def __init__(self, table: Any) -> None:
         self.t = table
@@ -89,36 +99,57 @@ class DynamoStore:
         self._src: dict[str, str | None] = {}
         self.window_queries = 0
         self.window_hits = 0
+        # read units this run, by read kind (R12.1, 12-14: a round read ~98k units and only ~30k could be placed);
+        # from DynamoDB's own ConsumedCapacity, so it is what the bill counts, not an estimate
+        self.rcu: dict[str, float] = {}
         self.near_limit: dict[str, int] = {}     # row key → bytes, this run (flushed by handlers._timed)
+
+    def _sized_bytes(self, key: str, b: bytes) -> bytes:
+        self._size_gate(key, len(b))
+        return b
 
     def _sized(self, key: str, d: str) -> str:
         """The one size gate every row write passes (R5.3): above ROW_MAX_BYTES refused, above ROW_WARN_BYTES noted."""
-        n = len(d.encode())
+        self._size_gate(key, len(d.encode()))
+        return d
+
+    def _size_gate(self, key: str, n: int) -> None:
         if n > Limits.ROW_MAX_BYTES:
             raise RowTooLarge(key, n)
         if n > Limits.ROW_WARN_BYTES:
             self.near_limit[key] = n
             log.error(json.dumps({"store": "put", "degraded": "row_near_limit", "key": key, "bytes": n,
                                   "limit": 400_000}))
-        return d
+
+    def _meter(self, kind: str, resp: dict[str, Any]) -> None:
+        """Add one response's ConsumedCapacity (a dict, or a list for BatchGetItem) to this run's read units. A fake
+        or older client without it adds nothing — metering never changes what a read returns."""
+        cc = resp.get("ConsumedCapacity")
+        units = sum(c.get("CapacityUnits", 0) for c in (cc if isinstance(cc, list) else [cc] if cc else []))
+        if units:
+            self.rcu[kind] = self.rcu.get(kind, 0.0) + float(units)
 
     def _get(self, pk: str, sk: str) -> dict[str, Any] | None:
         # read-after-write inside one ingest run: eventual consistency would drop just-written rows
-        r = self.t.get_item(Key={"pk": pk, "sk": sk}, ConsistentRead=True).get("Item")
-        return json.loads(r["d"]) if r else None
+        resp = self.t.get_item(Key={"pk": pk, "sk": sk}, ConsistentRead=True, ReturnConsumedCapacity="TOTAL")
+        self._meter("get:" + pk.split("#", 1)[0], resp)
+        r = resp.get("Item")
+        return row_doc(r) if r else None
 
-    def _batch(self, keys: list[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
-        """BatchGetItem in chunks of 100, chunks fetched concurrently (the low-level client is thread-safe)."""
+    def _batch(self, keys: list[tuple[str, str]], consistent: bool = True) -> dict[tuple[str, str], dict[str, Any]]:
+        """BatchGetItem in chunks of 100, chunks fetched concurrently (the low-level client is thread-safe).
+        consistent=False halves the price (0.5 read unit per 4 KB, not 1) — only where a lag of < 1 s is harmless."""
         from concurrent.futures import ThreadPoolExecutor
         client = self.t.meta.client
 
         def chunk(part: list[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
             got: dict[tuple[str, str], dict[str, Any]] = {}
-            req: dict[str, Any] = {self.t.name: {"Keys": [{"pk": pk, "sk": sk} for pk, sk in part], "ConsistentRead": True}}
+            req: dict[str, Any] = {self.t.name: {"Keys": [{"pk": pk, "sk": sk} for pk, sk in part], "ConsistentRead": consistent}}
             while req:
-                r = client.batch_get_item(RequestItems=req)
+                r = client.batch_get_item(RequestItems=req, ReturnConsumedCapacity="TOTAL")
+                self._meter("batch:" + part[0][0].split("#", 1)[0], r)
                 for row in r["Responses"].get(self.t.name, []):
-                    got[(row["pk"], row["sk"])] = json.loads(row["d"])
+                    got[(row["pk"], row["sk"])] = row_doc(row)
                 req = r.get("UnprocessedKeys") or {}
             return got
         parts = [keys[i:i + 100] for i in range(0, len(keys), 100)]
@@ -147,7 +178,13 @@ class DynamoStore:
         ids = list(dict.fromkeys(item_ids))
         missing = [x for x in ids if x not in self._items]
         if missing:
-            got = self._batch([(f"ITEM#{x}", "META") for x in missing])
+            # R12.2: reports are read eventually consistent (half the price; live 12-14 item reads were 46 % of all
+            # read units). A missing row can mean "written a second ago by Process" ⇒ re-read strongly, so no station
+            # works from fewer reports than the event lists. A rewritten one (Process adding a key or a move marker,
+            # in the run that also moves the event) can lag by < 1 s ⇒ one round on the old version, re-read next round
+            got = self._batch([(f"ITEM#{x}", "META") for x in missing], consistent=False)
+            if absent := [x for x in missing if (f"ITEM#{x}", "META") not in got]:
+                got.update(self._batch([(f"ITEM#{x}", "META") for x in absent]))
             for x in missing:
                 self._items[x] = got.get((f"ITEM#{x}", "META"))
         return [Item.from_dict(self._items[x]) for x in ids if self._items.get(x)]
@@ -161,15 +198,24 @@ class DynamoStore:
         return Event.from_dict(d) if d else None
 
     def put_event(self, event: Event) -> None:
+        key = f"EVENT#{event.event_id}"
         d = json.dumps(event.to_dict())
         if len(d.encode()) > Limits.EVENT_ROW_COMPACT_BYTES:
-            # DynamoDB rejects items > 400 KB, and Process is the single writer: one oversized event fails every cycle.
-            # Live 2026-11-10: Gamma / OcelotDex reached 396 / 394 KB from a flip-flopping amount (DeFiLlama guid clash)
+            # Process is the single writer: one oversized event fails every cycle. Live 2026-11-10: Gamma / OcelotDex
+            # reached 396 / 394 KB from a flip-flopping amount (DeFiLlama guid clash). Compaction shortens only the
+            # derived stream (timeline / amount history) — it bounds the event page as well as the row
             d = json.dumps(compact_event(event).to_dict())
             log.error(json.dumps({"store": "put_event", "degraded": "event_row_compacted", "event_id": event.event_id,
                                   "bytes_after": len(d.encode())}))
-        self.t.put_item(Item={"pk": f"EVENT#{event.event_id}", "sk": "META", "d": self._sized(f"EVENT#{event.event_id}", d),
-                              "gsi1pk": "EVENT", "gsi1sk": event.last_updated})
+        row: dict[str, Any] = {"pk": key, "sk": "META", "gsi1pk": "EVENT", "gsi1sk": event.last_updated}
+        if len(d.encode()) <= Limits.EVENT_ROW_ZIP_BYTES:
+            row["d"] = self._sized(key, d)
+        else:
+            # … and a large row is stored compressed (row_doc reads both): compaction never shortens the report list or
+            # the keys. Live 2026-12-16: the Binance event's compacted row was 316 KB of DynamoDB's 400 KB — 181 KB of it
+            # its 1,099 reports' url: keys; zlib takes it to ~125 KB, and each cycle's window read of it costs that less
+            row["dz"] = self._sized_bytes(key, zlib.compress(d.encode(), 6))
+        self.t.put_item(Item=row)
         self._ev[event.event_id] = json.loads(d)
         if self._win_since is not None:            # write-through: the run reads its own writes from the window
             if event.last_updated >= self._win_since:
@@ -186,8 +232,10 @@ class DynamoStore:
         """Every event under a key (all pages — a single Query page stops at 1 MB), memoised for the run."""
         if key not in self._keyidx:
             ids, kw = [], {"KeyConditionExpression": Key("pk").eq(f"KEY#{key}"), "ConsistentRead": True}
+            kw["ReturnConsumedCapacity"] = "TOTAL"
             while True:
                 r = self.t.query(**kw)
+                self._meter("query:KEY", r)
                 ids += [row["sk"][6:] for row in r["Items"]]
                 if "LastEvaluatedKey" not in r:
                     break
@@ -217,11 +265,13 @@ class DynamoStore:
         sites, ≥ 5 full-window reads per cycle, 3.7k RCU/cycle at 28 sources). Fresh Event objects each call —
         a caller mutating one never changes another's."""
         if self._win_since is None or iso < self._win_since:
-            rows, kw = {}, {"IndexName": "gsi1", "KeyConditionExpression": Key("gsi1pk").eq("EVENT") & Key("gsi1sk").gte(iso)}
+            rows, kw = {}, {"IndexName": "gsi1", "KeyConditionExpression": Key("gsi1pk").eq("EVENT") & Key("gsi1sk").gte(iso),
+                            "ReturnConsumedCapacity": "TOTAL"}
             while True:
                 r = self.t.query(**kw)
+                self._meter("window", r)
                 for row in r["Items"]:
-                    d = json.loads(row["d"])
+                    d = row_doc(row)
                     rows[d["event_id"]] = d
                 if "LastEvaluatedKey" not in r:
                     break
@@ -242,7 +292,10 @@ class DynamoStore:
 
     def get_source_state(self, source_id: str) -> dict[str, Any]:
         if source_id not in self._src:
-            r = self.t.get_item(Key={"pk": f"SRC#{source_id}", "sk": "STATE"}, ConsistentRead=True).get("Item")
+            resp = self.t.get_item(Key={"pk": f"SRC#{source_id}", "sk": "STATE"}, ConsistentRead=True,
+                                   ReturnConsumedCapacity="TOTAL")
+            self._meter("get:SRC", resp)
+            r = resp.get("Item")
             self._src[source_id] = r["d"] if r else None
         d = self._src[source_id]
         return json.loads(d) if d else {}       # a fresh object per call: callers mutate and put it back
@@ -280,7 +333,8 @@ class DynamoStore:
             req: dict[str, Any] = {self.t.name: {"Keys": [{"pk": f"SRC#{x}", "sk": "STATE"} for x in ids[i:i + 100]],
                                                  "ConsistentRead": True}}
             while req:
-                r = client.batch_get_item(RequestItems=req)
+                r = client.batch_get_item(RequestItems=req, ReturnConsumedCapacity="TOTAL")
+                self._meter("batch:SRC", r)
                 for row in r["Responses"].get(self.t.name, []):
                     out[row["pk"][4:]] = json.loads(row["d"])
                     self._src[row["pk"][4:]] = row["d"]

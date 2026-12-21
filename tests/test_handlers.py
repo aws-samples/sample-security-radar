@@ -303,3 +303,22 @@ def test_process_records_how_long_new_reports_took_to_arrive(env):
     h.process({})
     s = latency.summary(h._store, timeutil.now())
     assert s["n"] == 1 and s["p50"] == 210 and list(s["tiers"]) == ["T2"]
+
+
+def test_every_timed_station_logs_its_stack_before_the_lambda_deadline(env, caplog):
+    """Live 2026-12-08: Mitigate timed out in 48 of 51 runs with nothing logged after START — the watchdog was wired
+    into Publish only. _timed now starts it for every single-writer station (Publish keeps its own, with phases)."""
+    import json as _json
+    import logging
+    import time
+    handlers = env[0]
+    t_end = time.monotonic() + handlers.Limits.TIMEOUT_WATCHDOG_S + 0.3
+
+    class Ctx:
+        def get_remaining_time_in_millis(self):
+            return int((t_end - time.monotonic()) * 1000)
+    caplog.set_level(logging.ERROR)
+    slow = handlers._timed("mitigate")(lambda event, _ctx=None: time.sleep(0.6) or {})
+    slow({}, Ctx())
+    rec = [_json.loads(r.getMessage()) for r in caplog.records if "about_to_time_out" in r.getMessage()]
+    assert rec and rec[0]["station"] == "mitigate" and rec[0]["stack"]

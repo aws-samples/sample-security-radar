@@ -16,7 +16,11 @@ Item = dict[str, Any]
 
 def _sources(f: Facts) -> list[Item]:
     out = []
+    # a dead source (failing for weeks) is listed once with its date by source_stalled, not again among the flaps
+    dead = {r["source_id"] for r in f.get("stalled_sources") or [] if r["kind"] == "dead"}
     for s in f.get("sources") or []:
+        if s.get("source_id") in dead:
+            continue
         if s.get("status") in ("failing", "degraded"):
             out.append({"level": "error" if s["status"] == "failing" else "warn", "title": f"源 {s['name']} {s['status']}",
                         "detail": (s.get("degraded") or s.get("last_error") or "")[:200], "since": s.get("last_error_at"), "link": "/sources"})
@@ -331,8 +335,9 @@ def _latency(f: Facts) -> list[Item]:
 
 
 def _stalled(f: Facts) -> list[Item]:
-    """Sources not being collected (overdue — error) or gone quiet (silent — warn), from publish.stalled_sources. One
-    item per kind: when the cycle itself is down every source is overdue at once."""
+    """Sources not being collected (overdue — error), failing for SOURCE_DEAD_DAYS (dead — error) or gone quiet on
+    their own publishing days (silent — warn), from publish.stalled_sources. One item per kind: when the cycle itself
+    is down every source is overdue at once."""
     out = []
     rows = f.get("stalled_sources") or []
     late = sorted((r for r in rows if r["kind"] == "overdue"), key=lambda r: -r["minutes"])
@@ -340,9 +345,16 @@ def _stalled(f: Facts) -> list[Item]:
         out.append({"level": "error", "title": f"{len(late)} 个信源超过 3 个节奏没有被采集",
                     "detail": "；".join(f"{r['name']} {r['minutes']} 分钟（界限 {r['limit_min']}）" for r in late[:8])[:300],
                     "since": None, "link": "/sources"})
+    dead = sorted((r for r in rows if r["kind"] == "dead"), key=lambda r: r["since"])
+    if dead:
+        from radar.limits import Limits
+        out.append({"level": "error", "title": f"{len(dead)} 个信源连续失败超过 {Limits.SOURCE_DEAD_DAYS} 天",
+                    "detail": "；".join(f"{r['name']} 自 {r['since'][:10]} 起（{r['error'][:40]}）" for r in dead[:8])[:600]
+                              + " —— 换地址、换解析，或在登记表里停用（写明日期与原因）",
+                    "since": dead[-1]["since"], "link": "/sources"})
     quiet = [r for r in rows if r["kind"] == "silent"]
     if quiet:
-        out.append({"level": "warn", "title": f"{len(quiet)} 个一向有产出的信源连续 {quiet[0]['days']} 天没有新内容",
+        out.append({"level": "warn", "title": f"{len(quiet)} 个一向有产出的信源连续 {quiet[0]['days']} 个发布日没有新内容",
                     "detail": "；".join(f"{r['name']}（平时每天 {r['usual_per_day']} 条）" for r in quiet[:8])[:300] + " —— 源站改版、换地址，或被拦",
                     "since": None, "link": "/sources"})
     return out

@@ -20,8 +20,11 @@ from pathlib import Path
 import boto3
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from radar import region
+
 NAME = "security-radar-gitlab"
-REGION = "ap-northeast-1"            # where the radar's agent space lives (infra: the SecurityRadar stack)
+REGION = region.name()            # where the radar's agent space lives (infra: the SecurityRadar stack)
 
 
 def _env_token() -> str:

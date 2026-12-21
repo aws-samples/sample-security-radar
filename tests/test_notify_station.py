@@ -106,7 +106,8 @@ def test_one_state_row_per_event_and_subscription_threads_replies(world):
     notify_station.run(store, CFG, NOW, "https://site", senders)
     row = store.get_source_state(notify_station.state_key("ev_00000000000000b0", "web3-all"))
     assert {k: row[k] for k in ("keys", "thread")} == {"keys": ["p0", "standing"], "thread": "T-web3-all-ev_00000000000000b0"}
-    assert set(row) == {"keys", "thread", "rendered", "sent_at"}    # what it said and when: a later change edits it
+    # what it said and when (a later change edits it), and what it was about (12-22: a thread is tied to its story)
+    assert set(row) == {"keys", "thread", "rendered", "sent_at", "story"}
     assert store.get_source_state(notify_station.state_key("ev_00000000000000a0", "p0-only"))["thread"] == "T-p0-only-ev_00000000000000a0"
     assert "__notify__" not in store.sources                     # no single row holds everybody's state (B6)
 

@@ -70,6 +70,15 @@ FOLLOWUP_HOSTS: dict[str, frozenset[str]] = {
     "defihacklabs": frozenset({"raw.githubusercontent.com"}),   # SunWeb3Sec/DeFiHackLabs PoC files
 }
 
+# Mailing-list archives whose feed carries only the start of a post (decision 2026-12-21): seclists.org's oss-sec RSS
+# keeps ~485 characters cut mid-sentence, so CVE-2026-145930's affected distros, container → host, AWS images and
+# mitigation never reached rating. Each new entry's post page is read from the archive's own host (the FOLLOWUP_HOSTS
+# rule: https, these hosts only, redirects included), ≤ Limits.LIST_POST_FETCHES per run. Keyed by source id: the
+# parser is the generic feed one.
+LIST_ARCHIVE_HOSTS: dict[str, frozenset[str]] = {
+    "oss_security": frozenset({"seclists.org"}),
+}
+
 HEAVY_PARSERS = frozenset({"twitterapi", "rolie", "defihacklabs", "cvelist_delta"})   # several requests per run
 EMPTY_OK = frozenset({"twitterapi", "cvelist_delta"})   # an empty window is normal, not a broken page
 # Direct feed fetches that failed are retried once through the egress relay in another AWS Region (fetch.relay_get;
@@ -138,8 +147,9 @@ def _cve_records(source: Source, raws: list[RawItem], st: dict[str, Any], now: d
     prev = st.get("cve_fetch_time")
     if ft and prev and (timeutil.parse(ft) - timeutil.parse(prev)) > timedelta(minutes=CVE_GAP_MIN):
         try:
-            log_raws = parsers.cvelist_delta(fetch.http_get(source.url.replace("delta.json", "deltaLog.json")).body,
-                                             source.source_id)
+            log_raws = parsers.cvelist_delta(fetch.http_get(source.url.replace("delta.json", "deltaLog.json"),
+                                                            max_bytes=Limits.CVE_DELTALOG_MAX_BYTES).body,
+                                             source.source_id, since=prev)
             have = {r.guid for r in raws}
             back = [r for r in log_raws if r.guid not in have and (r.extra.get("fetch_time") or "") > prev
                     and (seen is None or _gh(r.guid) not in seen)]
@@ -355,6 +365,47 @@ def _poc_headers(source: Source, raws: list[RawItem], known_item: Callable[[str,
     return out
 
 
+def _list_posts(source: Source, raws: list[RawItem], known_item: Callable[[str, str], bool],
+                seen: dict[str, str] | None, st: dict[str, Any]) -> list[RawItem]:
+    """Each new entry's text = its post's body (parsers.list_post, ≤ Limits.ITEM_TEXT_MAX). A post that cannot be read
+    (an error page, a 5xx, a format change) degrades to the feed's snippet, said three ways: a warning in the log,
+    st["snippet_only"] counted for the run, and the item's own extra["text_source"] — never silently. Over the per-run cap,
+    or out of the source's time budget, the entry is held back (dropped from SEEN, read next run) like a PoC header."""
+    hosts = LIST_ARCHIVE_HOSTS[source.source_id]
+    out, fetched = [], 0
+    for r in raws:
+        if not r.url or known_item(source.source_id, r.guid or ""):
+            out.append(r)
+            continue
+        if fetched >= Limits.LIST_POST_FETCHES:
+            _hold_back(r, seen, st)
+            continue
+        fetched += 1
+        try:
+            body = parsers.list_post(fetch.http_get(r.url, allow_hosts=hosts, max_bytes=Limits.LIST_POST_MAX_BYTES).body,
+                                     Limits.ITEM_TEXT_MAX)
+        except (fetch.FetchError, ValueError) as e:
+            if fetch.budget_spent(e):
+                _hold_back(r, seen, st)
+                continue
+            log.warning(json.dumps({"source": source.source_id, "degraded": "list_post_unavailable", "entry": r.url,
+                                    "error": str(e)[:200]}))
+            st["snippet_only"] = st.get("snippet_only", 0) + 1
+            r.extra["text_source"] = "feed snippet: post page unavailable"
+            out.append(r)
+            continue
+        if len(body) > len(r.text):
+            r.text = body
+        out.append(r)
+    return out
+
+
+def _hold_back(r: RawItem, seen: dict[str, str] | None, st: dict[str, Any]) -> None:
+    st["deferred"] = st.get("deferred", 0) + 1      # read next run: still unseen then
+    if seen is not None:
+        seen.pop(_gh(r.guid or r.url), None)
+
+
 def collect(source: Source, state: dict[str, Any], now: datetime,
             known_item: Callable[[str, str], bool] = lambda sid, guid: False,
             seen: dict[str, str] | None = None) -> tuple[list[RawItem], dict[str, Any]]:
@@ -363,8 +414,14 @@ def collect(source: Source, state: dict[str, Any], now: datetime,
     st = dict(state)
     st["last_run"] = timeutil.iso(now)
     st.pop("deferred", None)          # counted afresh by this run
+    st.pop("snippet_only", None)      # … as are the posts that fell back to the feed's snippet (_list_posts)
     try:
         resp, raws = _fetch_parse(source, st, now)
+        if not source.guid_is_identity:
+            # the feed's guid changes on every fetch (registry.Source.guid_is_identity): the entry URL identifies it, for
+            # SEEN (r.guid or r.url) and for the item id (pipeline.normalize: raw.guid or the canonical URL) alike
+            for r in raws:
+                r.guid = None
         nxt: dict[str, str] | None = None
         if seen is not None and source.parser not in NOT_INCREMENTAL:
             raws, nxt = incremental(raws, seen, now, brand_new=not state.get("last_success"))
@@ -375,6 +432,10 @@ def collect(source: Source, state: dict[str, Any], now: datetime,
             raws = _cve_records(source, raws, st, now, nxt)
         if source.parser == "defihacklabs":
             raws = _poc_headers(source, raws, known_item, nxt, st)
+            if nxt is not None:
+                st["handed_over"] = len(raws)
+        if source.source_id in LIST_ARCHIVE_HOSTS:
+            raws = _list_posts(source, raws, known_item, nxt, st)
             if nxt is not None:
                 st["handed_over"] = len(raws)
         if seen is not None and nxt is not None:

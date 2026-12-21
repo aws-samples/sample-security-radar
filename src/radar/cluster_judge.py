@@ -25,8 +25,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Any
@@ -35,6 +36,7 @@ from radar import keys, llm, timeutil
 from radar.limits import Limits
 from radar.model import Event, Item
 
+log = logging.getLogger(__name__)
 PROMPT_VERSION = "cluster-judge-v2"
 MAX_PAIRS_PER_CYCLE = 5
 WINDOW_H = 72               # vuln / incident (v1); web3 uses Limits.CLUSTER_WINDOW_H
@@ -91,31 +93,35 @@ def candidates(evs: list[Event]) -> list[tuple[Event, Event]]:
     shared entity or a similar title. A sweep over events sorted by first_seen (only neighbours inside the window are
     compared) with times, key and entity sets computed once — the all-pairs loop with per-pair parsing took 5.5 min of
     every Analyze run once the CVE List filled the window (live 2026-11-11, ~1,500 events: ~1.1 M pairs).
-    SequenceMatcher runs only when no cheaper trigger fired and its upper bounds can reach TITLE_SIMILARITY. Same
-    result as the all-pairs loop (test)."""
+    SequenceMatcher runs only when no cheaper trigger fired and its upper bounds can reach TITLE_SIMILARITY. Each
+    domain is swept on its own, and vuln / incident only visit neighbours sharing an entity or a distinct word (_near):
+    the plain sweep made 27.8 M visits on the 20,190-event window (24.5 M vuln-vuln) for 647 vuln / incident pairs
+    (live 2026-12-09, ~9 s locally, the largest CPU step of every Analyze run on 512 MB). Same result as the all-pairs
+    loop (test)."""
     prep = []
     for i, e in enumerate(evs):
         t = timeutil.parse(e.first_seen)
         if t:
-            ks = set(e.keys)
-            prep.append((t, i, e, ks, {x.lower() for x in e.entities}, e.title.lower(), set(e.cves),
-                         {x["hash"] for x in e.tx}, _names(e), {k for k in ks if k.startswith(STRONG_PREFIXES)}))
+            ks, low = set(e.keys), e.title.lower()
+            # distinct_words once per event, not per pair: per pair it ran 15.4 M times on the 17,145-event window
+            # (live 2026-12-08, 33 s of 33 s locally — the silent ~4 min at the end of every full Analyze run)
+            prep.append((t, i, e, ks, {x.lower() for x in e.entities}, low, set(e.cves),
+                         {x["hash"] for x in e.tx}, _names(e), {k for k in ks if k.startswith(STRONG_PREFIXES)},
+                         distinct_words(low)))
     prep.sort(key=lambda r: (r[0], r[1]))
     w3 = timedelta(hours=Limits.CLUSTER_WINDOW_H)
-    win = timedelta(hours=WINDOW_H)    # the sweep's bound is the vuln window; web3's (≤ it) is checked per pair
+    win = timedelta(hours=WINDOW_H)    # vuln / incident window; web3's (≤ it, test) is the web3 sweep's bound
+    by_domain: dict[str, list[Any]] = {}
+    for r in prep:
+        by_domain.setdefault(r[2].domain, []).append(r)
     out = []
-    for j, (tb, ib, b, kb, eb, lb, cb, xb, nb, sb) in enumerate(prep):
-        k = j - 1
-        while k >= 0 and tb - prep[k][0] <= win:
-            ta, ia, a, ka, ea, la, ca, xa, na, sa = prep[k]
-            k -= 1
-            if a.domain != b.domain:
-                continue
+    for dom, rows in by_domain.items():
+        for j, k in _near(rows, w3 if dom == "web3" else win, indexed=dom != "web3"):
+            _, ib, b, kb, eb, lb, cb, xb, nb, sb, _ = rows[j]
+            _, ia, a, ka, ea, la, ca, xa, na, sa, _ = rows[k]
             if (ca and cb and not ca & cb) or (xa and xb and not xa & xb):
                 continue    # contradiction(): code already says different — not a pair to judge (107,811 → few)
-            if b.domain == "web3":
-                if tb - ta > w3:
-                    continue
+            if b.domain == "web3":      # ≤ CLUSTER_WINDOW_H apart: the web3 sweep's own bound
                 # v1 skipped any pair sharing a key ("the rules decided") — the rules kept these two apart anyway
                 if na & nb or sa & sb or close_loss(a, b):
                     out.append((a, b) if ia < ib else (b, a))
@@ -126,8 +132,6 @@ def candidates(evs: list[Event]) -> list[tuple[Event, Event]]:
                 if ea & eb:
                     out.append((a, b) if ia < ib else (b, a))
                     continue
-            if b.domain != "web3" and not distinct_words(la) & distinct_words(lb):
-                continue    # similar only in vulnerability vocabulary (the "<repo> exploit" listings)
             sm = SequenceMatcher(None, la, lb)
             if sm.real_quick_ratio() >= TITLE_SIMILARITY and sm.quick_ratio() >= TITLE_SIMILARITY \
                     and sm.ratio() >= TITLE_SIMILARITY:
@@ -137,6 +141,37 @@ def candidates(evs: list[Event]) -> list[tuple[Event, Event]]:
     # … then most severe first (stable): a P0/P1 duplicate matters more than a P2 press copy
     out.sort(key=lambda p: -max({"P0": 2, "P1": 1}.get(p[0].severity, 0), {"P0": 2, "P1": 1}.get(p[1].severity, 0)))
     return out
+
+
+def _near(rows: list[Any], win: timedelta, indexed: bool) -> Iterator[tuple[int, int]]:
+    """(j, k), k < j, for rows (one domain, sorted by first_seen) first seen ≤ win apart. indexed: only k sharing an
+    entity (row[4]) or a distinct title word (row[10]) with j — a vuln / incident pair sharing neither is never kept
+    (candidates: no shared entity and no shared distinct word ⇒ not a candidate), so it need not be visited."""
+    if not indexed:
+        for j in range(len(rows)):
+            k = j - 1
+            while k >= 0 and rows[j][0] - rows[k][0] <= win:
+                yield j, k
+                k -= 1
+        return
+    posting: dict[tuple[str, str], list[int]] = {}
+    for j, r in enumerate(rows):
+        # distinct words, not every word: a pair similar only in vulnerability vocabulary (the "<repo> exploit"
+        # listings, 51,011 vuln candidates live 11-19) shares none and is never visited
+        toks = [("e", x) for x in r[4]] + [("w", x) for x in r[10]]
+        near: set[int] = set()
+        for tok in toks:
+            p = posting.get(tok)
+            if p:
+                s = 0
+                while s < len(p) and r[0] - rows[p[s]][0] > win:
+                    s += 1
+                del p[:s]               # times only grow: a row out of the window stays out for every later j
+                near.update(p)
+        for k in sorted(near, reverse=True):
+            yield j, k
+        for tok in toks:
+            posting.setdefault(tok, []).append(j)
 
 
 def contradiction(a: Event, b: Event) -> str | None:
@@ -345,18 +380,95 @@ def load(store: Any, key: str) -> dict[str, Any]:
     return out
 
 
-def save(store: Any, key: str, pairs: dict[str, Any]) -> None:
+def save(store: Any, key: str, pairs: dict[str, Any], now_iso: str | None = None) -> dict[str, Any]:
     """Live 2026-11-11: one record held 1,658 pairs in 399,029 bytes and the next write failed with 413, every cycle.
     Only model verdicts are kept — a code verdict (contradiction()) is recomputed for free on every run — and they are
-    sharded so no record nears DynamoDB's 400 KB. A shard is rewritten only when it changed (pairs leave as the window moves on)."""
+    sharded so no record nears DynamoDB's 400 KB. A shard is rewritten only when it changed (pairs leave as the window moves on).
+    Live 2026-12-21 the shards still grew: a pair stays as long as both events are in the 60-day window (8,014 rows,
+    262–308 KB a shard, ERROR row_near_limit every cycle) ⇒ each shard is bounded by fit_shard. The stored shape is
+    unchanged ({"pairs": {key: row}} in `d`, same 16 shards): v1.6.74 reads a compacted ledger as it is (rollback-safe).
+    Returns {"bytes": per shard, "compacted": n, "dropped": n} — a WARN line when a shard ends above
+    Limits.CLUSTER_SHARD_WARN_BYTES or rows were dropped (the store's own row_near_limit sits at 250 KB, above the target)."""
+    now_iso = now_iso or timeutil.iso(timeutil.now())
     kept = {k: v for k, v in pairs.items() if v.get("by") != "code"}
+    out: dict[str, Any] = {"bytes": [], "compacted": 0, "dropped": 0}
     for i in range(SHARDS):
         sh = f"{key}#{i}"
-        new = {"pairs": {k: v for k, v in kept.items() if _shard(key, k) == sh}}
+        rows, st = fit_shard({k: v for k, v in kept.items() if _shard(key, k) == sh}, now_iso)
+        new = {"pairs": rows}
+        out["bytes"].append(st["bytes"])
+        out["compacted"] += st["compacted"]
+        out["dropped"] += st["dropped"]
         if store.get_source_state(sh) != new:   # R2.6: only a shard that changed is written (read is cached per run)
             store.put_source_state(sh, new)
     if store.get_source_state(key):
         store.put_source_state(key, {})
+    if out["dropped"] or max(out["bytes"]) > Limits.CLUSTER_SHARD_WARN_BYTES:
+        log.warning(json.dumps({"station": "analyze", "degraded": "cluster_judge_ledger_large", "key": key,
+                                "max_shard_bytes": max(out["bytes"]), "warn_bytes": Limits.CLUSTER_SHARD_WARN_BYTES,
+                                "target_bytes": Limits.CLUSTER_SHARD_TARGET_BYTES, "dropped": out["dropped"]}))
+    return out
+
+
+# What each reader of a verdict row uses (a compacted row keeps exactly that; the full row is kept while it is young):
+#   run()                  presence, by, attempts (retry an error row)     merge()  would_merge, merged, at, a, b
+#   truth_report() / ops   verdict, by, at, a, b, would_merge — the delayed-truth accuracy evaluation (≥ 2 days old)
+#   possible_duplicates()  a 'same' row's a, b, why (the event page)      ops _judge_merges  victim, evidence, why
+#   duplabels.report       verdict, a, b
+# Nobody reads evidence_a / evidence_b (the quotes the grounding check already verified) or since; a non-'same' row's
+# why / victim / evidence are read by no one (live 12-21: 70 % of the ledger's bytes).
+COMPACT_KEEP = ("verdict", "by", "a", "b", "at", "attempts", "merged")
+SAME_KEEP = ("why", "victim", "evidence")
+
+
+def compact_row(row: dict[str, Any]) -> dict[str, Any]:
+    """The fields the readers above use. An error row keeps its why (the model status that will be retried)."""
+    out = {k: row[k] for k in COMPACT_KEEP if k in row}
+    if row.get("would_merge"):
+        out["would_merge"] = True          # False is the readers' default (row.get), not stored
+    if row.get("verdict") == "same" or row.get("by") == "error":
+        out.update({k: row[k] for k in SAME_KEEP if k in row})
+    return out
+
+
+def _entry_bytes(k: str, v: dict[str, Any]) -> int:
+    """Bytes one entry adds to json.dumps({"pairs": {...}}) — what DynamoStore measures (default separators)."""
+    return len(json.dumps(k).encode()) + 2 + len(json.dumps(v).encode())
+
+
+def shard_bytes(rows: dict[str, Any]) -> int:
+    """len(json.dumps({"pairs": rows}).encode()) without serialising again: 13 bytes of frame, ", " between entries."""
+    return 13 + sum(_entry_bytes(k, v) for k, v in rows.items()) + 2 * max(0, len(rows) - 1)
+
+
+def fit_shard(rows: dict[str, Any], now_iso: str) -> tuple[dict[str, Any], dict[str, int]]:
+    """One shard, bounded: (1) rows older than CLUSTER_LEDGER_COMPACT_DAYS are compacted; (2) a shard still above
+    CLUSTER_SHARD_TARGET_BYTES is compacted whole; (3) still above, its oldest non-'same' rows are dropped until it fits
+    ('same' last: the event page shows them). A dropped pair still on the board is judged again (≤ MAX_PAIRS_PER_CYCLE
+    model calls a cycle) — the price of never reaching the 395 KB refusal, said in save()'s WARN line."""
+    now = timeutil.parse(now_iso)
+    cut = timeutil.iso(now - timedelta(days=Limits.CLUSTER_LEDGER_COMPACT_DAYS)) if now else ""
+    out, n = {}, 0
+    for k, v in rows.items():
+        old = (v.get("at") or "") < cut      # a row without `at` predates the field: old
+        c = compact_row(v) if old else v
+        n += c != v
+        out[k] = c
+    size = shard_bytes(out)
+    if size > Limits.CLUSTER_SHARD_TARGET_BYTES:
+        for k, v in list(out.items()):
+            c = compact_row(v)
+            n += c != v
+            out[k] = c
+        size = shard_bytes(out)
+    dropped = 0
+    if size > Limits.CLUSTER_SHARD_TARGET_BYTES:
+        for k in sorted(out, key=lambda x: (out[x].get("verdict") == "same", out[x].get("at") or "", x)):
+            if size <= Limits.CLUSTER_SHARD_TARGET_BYTES:
+                break
+            size -= _entry_bytes(k, out.pop(k)) + (2 if out else 0)
+            dropped += 1
+    return out, {"bytes": size, "compacted": n, "dropped": dropped}
 
 
 def possible_duplicates(event_id: str, state: dict[str, Any], titles: dict[str, str],

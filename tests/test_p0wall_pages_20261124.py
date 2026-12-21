@@ -43,3 +43,36 @@ def test_a_wall_event_outside_the_listing_still_gets_its_page(monkeypatch):
 def test_an_incremental_run_rebuilds_a_changed_wall_event(monkeypatch):
     docs = publish.build(_store(monkeypatch), NOW, changed={"ev_0000000000000004"})
     assert "events/ev_0000000000000004.json" in docs and "events/ev_0000000000000001.json" not in docs
+
+
+def test_a_changed_event_outside_the_listing_gets_its_page_rewritten(monkeypatch):
+    """Live 2026-12-03: after the split repairs, 8 of 44 repaired events kept a pre-repair page — outside the listing,
+    so neither the full rebuild nor the change list rewrote it (Gonka AI's still showed another story's reports)."""
+    s = _store(monkeypatch)
+    docs = publish.build(s, NOW, changed={"ev_0000000000000005", "ev_0000000000000006"})
+    assert "events/ev_0000000000000005.json" in docs and "events/ev_0000000000000006.json" in docs
+    assert "events/ev_0000000000000003.json" not in docs                  # unchanged: no page work
+    full = publish.build(s, NOW)                                            # a full rebuild stays the listing + wall
+    assert "events/ev_0000000000000005.json" not in full
+
+
+def test_a_full_rebuild_still_writes_the_queued_pages(monkeypatch):
+    """Live 2026-12-03 16:58: the hourly full rebuild cleared the ledger the split repairs had filled (232 ids) and wrote
+    only the listed pages; 13 repaired events outside the listing kept their pre-repair page."""
+    s = _store(monkeypatch)
+    full = publish.build(s, NOW, queued={"ev_0000000000000005"})
+    assert "events/ev_0000000000000005.json" in full
+    assert "events/ev_0000000000000006.json" not in full          # not queued: a full rebuild is still the listing + wall
+    inc = publish.build(s, NOW, changed={"ev_0000000000000001"}, queued={"ev_0000000000000006"})
+    assert "events/ev_0000000000000006.json" in inc and "events/ev_0000000000000005.json" not in inc
+
+
+def test_a_queued_event_outside_the_window_gets_its_page(monkeypatch):
+    """12-03: the split repair changed two 2021 KEV events (WordPress, SonicWall); last updated in 2021, they are outside
+    the publish window and kept their pre-split pages."""
+    s = _store(monkeypatch)
+    old = timeutil.iso(NOW - timedelta(days=Limits.PUBLISH_WINDOW_DAYS + 400))
+    s.put_event(Event(event_id="ev_00000000000000aa", domain="vuln", title="CVE-2020-11738 flaw", first_seen=old,
+                      last_updated=old, item_ids=[], keys=[], severity="P1", exploitation="none", entities=[], timeline=[]))
+    assert "events/ev_00000000000000aa.json" in publish.build(s, NOW, queued={"ev_00000000000000aa", "ev_missing"})
+    assert "events/ev_00000000000000aa.json" not in publish.build(s, NOW)

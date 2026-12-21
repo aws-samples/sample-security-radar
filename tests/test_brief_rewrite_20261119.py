@@ -71,7 +71,7 @@ def _station(monkeypatch, analysis):
         monkeypatch.setattr(h, f, lambda now: [])
     monkeypatch.setattr(h, "_attack_paths", lambda now, since, left=None: [])
     calls = []
-    monkeypatch.setattr(analyst, "analyze", lambda ev_in, now: calls.append(1) or {"status": "ok"})
+    monkeypatch.setattr(analyst, "analyze", lambda ev_in, now, **_kw: calls.append(1) or {"status": "ok"})
     monkeypatch.setattr(h.timeutil, "now", lambda: dt.datetime(2026, 11, 19, 12, tzinfo=dt.UTC))
     return h, store, ev, calls
 
