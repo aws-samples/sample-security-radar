@@ -16,7 +16,7 @@ dev = [
   "jsonschema>=4.23",
   "moto[dynamodb,s3]>=5",
   "ruff==0.17.2",
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   "pillow>=13.0.0",
 ]
 infra = [
